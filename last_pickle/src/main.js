@@ -5,7 +5,7 @@ import { drawFrame, drawPhoto, jpegFrame, readBarcode, readLabel, spokenName } f
 import { brandWords, combineScan, defaultRoutes, parseRoutes, storeWebsite } from './scan-rules.js';
 import { appUrl } from './paths.js';
 
-const icons = import.meta.glob('/node_modules/lucide-static/icons/{barcode,camera,check,chevron-down,external-link,image,image-up,keyboard,list-checks,mic,plus,scan-line,scan-text,settings-2,shopping-basket,store,trash-2,video-off,x}.svg', {
+const icons = import.meta.glob('/node_modules/lucide-static/icons/{barcode,camera,check,chevron-down,external-link,flashlight,image,image-up,keyboard,list-checks,mic,plus,scan-line,scan-text,settings-2,shopping-basket,store,trash-2,video-off,x}.svg', {
   eager: true, query: '?raw', import: 'default',
 });
 const icon = name => icons[`/node_modules/lucide-static/icons/${name}.svg`] || '';
@@ -17,6 +17,7 @@ const $ = id => document.getElementById(id);
 
 const destinations = $('destination');
 const video = $('camera');
+const flashlightButton = $('flashlight');
 const scanner = $('scanner');
 const scanTarget = scanner.querySelector('.scan-target');
 const canvas = document.createElement('canvas');
@@ -34,7 +35,7 @@ const query = new URLSearchParams(location.search);
 const embedded = query.get('embed') === '1';
 
 function readSettings() {
-  const defaults = { ding: true, speak: false, voice: false, awake: true, design: 'tile' };
+  const defaults = { ding: true, speak: false, voice: false, awake: true, flashlight: false, design: 'tile' };
   try {
     const current = localStorage.getItem('pantry.preferences');
     if (current) return { ...defaults, ...JSON.parse(current) };
@@ -62,6 +63,9 @@ let audio;
 let stream;
 let cameraRequest = 0;
 let starting = false;
+let flashlightTrack;
+let flashlightOn = false;
+let changingFlashlight = false;
 let working = false;
 let recognition;
 let wakeLock;
@@ -396,12 +400,39 @@ function updateScanner() {
   scanner.classList.toggle('has-camera', Boolean(stream));
   $('view-state').textContent = recognition ? 'Listening' : stream ? 'Camera on' : 'Camera off';
   $('stop-camera').hidden = !stream;
+  flashlightButton.hidden = !flashlightTrack;
+  flashlightButton.disabled = starting || changingFlashlight;
+  flashlightButton.setAttribute('aria-pressed', flashlightOn);
   $('voice-mode').hidden = !settings.voice;
   $('voice-mode').setAttribute('aria-pressed', Boolean(recognition));
   const action = $('camera-action');
   action.disabled = starting || working;
   $('upload-button').disabled = working;
   $('camera-action-label').textContent = working ? 'Scanning…' : starting ? 'Starting…' : stream ? 'Scan item' : 'Start camera';
+}
+
+async function setFlashlight(enabled) {
+  const track = flashlightTrack;
+  if (!track || changingFlashlight) return;
+  changingFlashlight = true;
+  updateScanner();
+  try {
+    const constraints = track.getConstraints?.() ?? {};
+    const advanced = (constraints.advanced ?? []).map(({ torch, ...other }) => other);
+    await track.applyConstraints({ ...constraints, advanced: [...advanced, { torch: enabled }] });
+    if (track !== flashlightTrack) return;
+    flashlightOn = track.getSettings?.().torch ?? enabled;
+    if (flashlightOn !== enabled) throw new Error('Camera did not change flashlight state.');
+  } catch {
+    if (track === flashlightTrack) {
+      showToast(`Could not turn the flashlight ${enabled ? 'on' : 'off'}.`, { error: true });
+    }
+  } finally {
+    if (track === flashlightTrack) {
+      changingFlashlight = false;
+      updateScanner();
+    }
+  }
 }
 
 async function keepAwake() {
@@ -450,6 +481,14 @@ async function startCamera() {
     video.hidden = false;
     await video.play();
     if (requestId !== cameraRequest) return;
+    const track = media.getVideoTracks()[0];
+    const torch = track?.getCapabilities?.().torch;
+    if (torch === true || (Array.isArray(torch) && torch.includes(true) && torch.includes(false))) {
+      flashlightTrack = track;
+      flashlightOn = track.getSettings?.().torch === true;
+      if (settings.flashlight && !flashlightOn) await setFlashlight(true);
+      if (requestId !== cameraRequest) return;
+    }
     hint();
     void keepAwake();
     scheduleScan();
@@ -473,6 +512,9 @@ function stopCamera() {
   clearTimeout(scanTimer);
   stream?.getTracks().forEach(track => track.stop());
   stream = undefined;
+  flashlightTrack = undefined;
+  flashlightOn = false;
+  changingFlashlight = false;
   video.srcObject = null;
   video.hidden = true;
   heldCode = undefined;
@@ -710,6 +752,7 @@ $('type-item').addEventListener('click', () => openItem());
 $('item-name').addEventListener('input', updateSuggestionSelection);
 
 $('voice-mode').addEventListener('click', toggleVoice);
+flashlightButton.addEventListener('click', () => void setFlashlight(!flashlightOn));
 $('stop-camera').addEventListener('click', () => {
   stopCamera();
   hint();
@@ -768,6 +811,7 @@ $('settings-dialog').addEventListener('close', () => {
 });
 for (const [id, preference] of Object.entries({
   'ding-feedback': 'ding', 'voice-input': 'voice', 'spoken-feedback': 'speak', 'keep-awake': 'awake',
+  'flashlight-default': 'flashlight',
 })) {
   const control = $(id);
   control.checked = settings[preference];

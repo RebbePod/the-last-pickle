@@ -86,12 +86,14 @@ h1 span { color: var(--accent); }
 .scanner video { object-fit: cover; }
 .scanner-shade { background: linear-gradient(180deg,#0d18494d, transparent 32%, transparent 49%, #101d46a3 100%); pointer-events: none; }
 .scanner-top { position: absolute; inset: 18px 18px auto; display: flex; justify-content: space-between; align-items: center; }
+.scanner-controls { display: flex; gap: 8px; }
 .view-tag, .scanner-icon { display: inline-flex; align-items: center; justify-content: center; border: 1px solid #ffffff47; background: #101a415e; color: white; backdrop-filter: blur(9px); }
 .view-tag { gap: 7px; min-height: 34px; padding: 5px 11px; border-radius: 7px; font-size: 12px; font-weight: 700; }
 .view-dot { background: #d1d9f2; }
 .has-camera .view-dot { background: var(--frame); box-shadow: 0 0 9px var(--frame); }
 .scanner-icon { width: 42px; height: 42px; border-radius: 8px; }
 .scanner-icon:hover { background: #101a41be; }
+.scanner-icon[aria-pressed="true"] { background: var(--frame); color: var(--ink); }
 .scan-target { position: absolute; inset: 46% auto auto 50%; width: 57%; height: 53%; translate: -50% -50%; pointer-events: none; }
 .scan-target i { position: absolute; width: 28px; height: 16px; border: solid var(--frame); border-width: 0; }
 .scan-target i:nth-child(1) { inset: 0 auto auto 0; border-width: 2px 0 0 2px; border-top-left-radius: 4px; }

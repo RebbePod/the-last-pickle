@@ -11,6 +11,8 @@ The Last Pickle runs a grocery scanner inside Home Assistant OS. It supports 64-
 
 For a local install, copy the `last_pickle` folder into Home Assistant's `local_apps` folder and refresh the App Store. A local app archive can be built by running `npm run package:ha` inside `last_pickle`.
 
+On supported phones, tap the flashlight icon in the live scanner to toggle the light. To start with it on, enable **Turn flashlight on when camera starts** under **Settings → Camera and sound** on that phone.
+
 New items are sent after the 15-second Undo window. Existing items can be checked off in Google Keep or Home Assistant. The app opens through Home Assistant's authenticated sidebar and publishes no host port. The Supervisor credential stays inside the app. It only uses the Home Assistant Core API to read and add to to-do lists.
 
 Barcode images and OCR stay in the browser. Local appearance recognition runs on Home Assistant. The model uses about 156 MB of app storage, persists across app restarts, and can be disabled with the `local_photo_recognition` app option. Previously unseen barcode numbers go to Open Food Facts. Google Gemini is optional.

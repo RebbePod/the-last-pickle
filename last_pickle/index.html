@@ -42,7 +42,10 @@
           <div class="scanner-shade"></div>
           <div class="scanner-top">
             <span class="view-tag"><span class="view-dot"></span><span id="view-state">Camera off</span></span>
-            <button type="button" class="scanner-icon" id="stop-camera" aria-label="Turn off camera" title="Turn off camera" data-icon="video-off" hidden></button>
+            <div class="scanner-controls">
+              <button type="button" class="scanner-icon" id="flashlight" aria-label="Flashlight" aria-pressed="false" title="Flashlight" data-icon="flashlight" hidden></button>
+              <button type="button" class="scanner-icon" id="stop-camera" aria-label="Turn off camera" title="Turn off camera" data-icon="video-off" hidden></button>
+            </div>
           </div>
           <div class="scan-target" aria-hidden="true"><i></i><i></i><i></i><i></i><span></span></div>
           <div class="scanner-bottom">
@@ -142,6 +145,7 @@
         <label class="check-setting"><input type="checkbox" id="voice-input"> <span>Voice entry button</span></label>
         <label class="check-setting"><input type="checkbox" id="spoken-feedback"> <span>Spoken confirmations</span></label>
         <label class="check-setting"><input type="checkbox" id="keep-awake"> <span>Keep screen on while scanning</span></label>
+        <label class="check-setting"><input type="checkbox" id="flashlight-default"> <span>Turn flashlight on when camera starts</span></label>
       </fieldset>
       <form id="routes-form" class="settings-section">
         <h3>Brand routing</h3>
