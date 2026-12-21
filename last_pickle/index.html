@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f4f6fc">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="description" content="Scan groceries into your household shopping list.">
+  <link rel="icon" href="/app-icon.png">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <title>The Last Pickle</title>
+</head>
+<body data-design="tile">
+  <header class="site-header">
+    <div class="header-inner">
+      <a class="brand" href="#station" aria-label="The Last Pickle home">
+        <span class="brand-icon" data-icon="scan-line"></span><span>The Last<span class="brand-end"> Pickle</span></span>
+      </a>
+      <nav class="top-nav" aria-label="Main navigation">
+        <a href="#station" data-page="station"><span data-icon="scan-line"></span>Scan</a>
+        <a href="#lists" data-page="lists"><span data-icon="list-checks"></span>Lists</a>
+      </nav>
+      <button class="icon-button settings-button" type="button" id="open-settings" aria-label="Settings" title="Settings" data-icon="settings-2"></button>
+      <a href="./" target="_blank" rel="noopener" class="embedded-open" aria-label="Open The Last Pickle in a new tab" data-icon="external-link" hidden></a>
+    </div>
+  </header>
+
+  <main class="layout">
+    <section class="page-heading">
+      <div>
+        <h1 id="page-title">Scan an item<span>.</span></h1>
+        <p id="page-description">Barcode, label, or photo. One scan.</p>
+      </div>
+      <div class="station-status" id="station-status" role="status"><span class="status-dot"></span><span id="connection-text">Connecting</span></div>
+    </section>
+
+    <div class="workspace">
+      <section id="station-panel" aria-label="Item capture">
+        <div class="scanner" id="scanner">
+          <video id="camera" autoplay playsinline muted hidden aria-label="Live rear camera feed"></video>
+          <div class="scanner-shade"></div>
+          <div class="scanner-top">
+            <span class="view-tag"><span class="view-dot"></span><span id="view-state">Camera off</span></span>
+            <button type="button" class="scanner-icon" id="stop-camera" aria-label="Turn off camera" title="Turn off camera" data-icon="video-off" hidden></button>
+          </div>
+          <div class="scan-target" aria-hidden="true"><i></i><i></i><i></i><i></i><span></span></div>
+          <div class="scanner-bottom">
+            <p id="scan-hint" aria-live="polite">Place one item in the frame.</p>
+            <button type="button" id="camera-action" class="camera-action"><span data-icon="camera"></span><span id="camera-action-label">Start camera</span></button>
+          </div>
+        </div>
+        <div class="capture-footer">
+          <button type="button" class="text-button" id="upload-button"><span data-icon="image-up"></span>Upload photo</button>
+          <input id="photo-input" type="file" accept="image/*" hidden>
+          <button type="button" class="text-button" id="type-item"><span data-icon="keyboard"></span>Type item</button>
+          <button type="button" class="text-button" id="voice-mode" aria-pressed="false" hidden><span data-icon="mic"></span>Voice</button>
+        </div>
+      </section>
+
+      <section id="list-panel" class="list-panel" aria-labelledby="list-heading">
+        <div class="list-header">
+          <div class="list-heading-icon" data-icon="shopping-basket"></div>
+          <div class="list-heading-text"><h2 id="list-heading">Shopping list</h2></div>
+          <button type="button" id="new-list" class="icon-button new-list" aria-label="New shopping list" title="New shopping list" data-icon="plus"></button>
+        </div>
+        <div class="destination">
+          <div class="select-wrap">
+            <span data-icon="store"></span>
+            <select id="destination" aria-label="Shopping list destination" disabled></select>
+            <span class="select-chevron" data-icon="chevron-down"></span>
+          </div>
+          <a id="store-website" class="icon-button" aria-label="Open store website" title="Open store website" target="_blank" rel="noopener noreferrer" data-icon="external-link" hidden></a>
+        </div>
+        <div class="list-content">
+          <div class="items-header"><h3>To buy</h3><span id="item-count">0 items</span></div>
+          <div class="items" id="items"></div>
+          <div id="purchased-section" hidden>
+            <button class="text-button purchased-toggle" id="purchased-toggle" type="button" aria-expanded="false"><span data-icon="chevron-down"></span><span id="purchased-count"></span></button>
+            <div class="items" id="purchased" hidden></div>
+          </div>
+          <form class="quick-form" id="quick-form">
+            <input id="quick-name" aria-label="Item name" placeholder="Add an item…" autocomplete="off" maxlength="120" required disabled>
+            <button type="submit" id="quick-add" aria-label="Add item" title="Add item" data-icon="plus" disabled></button>
+          </form>
+        </div>
+      </section>
+    </div>
+    <footer class="page-footer" id="sample-note" hidden>Preview · sample items</footer>
+  </main>
+
+  <div class="toast" id="toast" role="status" hidden>
+    <span class="toast-icon" data-icon="check"></span><span id="toast-text"></span>
+    <button type="button" id="toast-undo" hidden>Undo</button>
+    <button type="button" id="toast-close" aria-label="Dismiss notification" data-icon="x"></button>
+  </div>
+
+  <dialog id="item-dialog">
+    <form id="item-form">
+      <div class="dialog-heading"><h2 id="item-title">Add an item</h2><button type="button" data-close aria-label="Close" data-icon="x"></button></div>
+      <div class="review-evidence">
+        <img id="item-photo" alt="Scanned item" hidden>
+        <div><p id="item-description"></p><p id="item-route" class="routing-note" hidden></p></div>
+      </div>
+      <div id="item-suggestions" class="item-suggestions" aria-label="Suggested item names" hidden></div>
+      <label class="field-label" for="item-name">Item name</label>
+      <input id="item-name" placeholder="e.g. Rolled oats" autocomplete="off" maxlength="120" required>
+      <label class="field-label" for="item-destination">Add to</label>
+      <select id="item-destination"></select>
+      <div class="dialog-actions">
+        <button type="button" id="reject-scan" class="secondary-button" data-close>Reject</button>
+        <button class="primary-button" type="submit" id="item-submit">Add item</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="list-dialog">
+    <form id="list-form">
+      <div class="dialog-heading"><h2>New list</h2><button type="button" data-close aria-label="Close" data-icon="x"></button></div>
+      <label class="field-label" for="list-name">Name</label>
+      <input id="list-name" placeholder="e.g. Farmers market" autocomplete="off" maxlength="50" required>
+      <label class="field-label" for="list-website">Store website <span class="optional">optional</span></label>
+      <input type="url" id="list-website" placeholder="https://" maxlength="500">
+      <button class="primary-button" type="submit" id="list-submit">Create list</button>
+    </form>
+  </dialog>
+
+  <dialog id="settings-dialog" class="settings-dialog">
+    <div class="dialog-inner">
+      <div class="dialog-heading"><h2>Settings</h2><button type="button" data-close aria-label="Close" data-icon="x"></button></div>
+      <fieldset class="settings-section">
+        <legend>Appearance</legend>
+        <div class="design-grid" aria-label="Scanner design">
+          <button type="button" data-choose-design="tile" aria-pressed="false"><i></i><span>Tile</span></button>
+          <button type="button" data-choose-design="receipt" aria-pressed="false"><i></i><span>Receipt</span></button>
+          <button type="button" data-choose-design="film" aria-pressed="false"><i></i><span>Film</span></button>
+        </div>
+      </fieldset>
+      <fieldset class="settings-section">
+        <legend>Camera and sound</legend>
+        <label class="check-setting"><input type="checkbox" id="ding-feedback"> <span>Confirmation chime</span></label>
+        <label class="check-setting"><input type="checkbox" id="voice-input"> <span>Voice entry button</span></label>
+        <label class="check-setting"><input type="checkbox" id="spoken-feedback"> <span>Spoken confirmations</span></label>
+        <label class="check-setting"><input type="checkbox" id="keep-awake"> <span>Keep screen on while scanning</span></label>
+      </fieldset>
+      <form id="routes-form" class="settings-section">
+        <h3>Brand routing</h3>
+        <label class="field-label" for="brand-rules">Brand = Store | optional HTTPS website</label>
+        <textarea id="brand-rules" rows="5" maxlength="3600" spellcheck="false"></textarea>
+        <button class="secondary-button" type="submit" id="save-routes">Save rules</button>
+        <p class="field-hint" id="routes-status" role="status"></p>
+      </form>
+      <form id="home-assistant-form" class="settings-section">
+        <h3>Google Keep via Home Assistant <span id="home-assistant-status"></span></h3>
+        <p>Send new items to a to-do list managed by Google Keep Sync.</p>
+        <div id="home-assistant-controls" hidden>
+          <label class="field-label" for="home-assistant-entity">To-do entity ID</label>
+          <input id="home-assistant-entity" placeholder="todo.groceries" maxlength="155" autocomplete="off" spellcheck="false">
+          <div id="home-assistant-token-field">
+            <label class="field-label" for="home-assistant-token">Home Assistant access token</label>
+            <input type="password" id="home-assistant-token" maxlength="2048" autocomplete="off">
+          </div>
+          <div class="dialog-actions">
+            <button type="submit" class="primary-button" id="save-home-assistant">Connect list</button>
+            <button type="button" class="secondary-button" id="remove-home-assistant" hidden>Disconnect</button>
+          </div>
+        </div>
+        <p class="field-hint" id="home-assistant-hint"></p>
+        <p class="field-hint" id="home-assistant-message" role="status"></p>
+        <a class="text-button" href="https://my.home-assistant.io/redirect/hacs_repository/?owner=watkins-matt&amp;repository=home-assistant-google-keep-sync&amp;category=integration" target="_blank" rel="noopener noreferrer">Open Google Keep Sync in HACS <span data-icon="external-link"></span></a>
+      </form>
+      <form id="gemini-form" class="settings-section">
+        <h3>Google Gemini <span id="gemini-status"></span></h3>
+        <p>Optional. Sends scan images to Google for broader item recognition.</p>
+        <div id="gemini-controls">
+          <label class="field-label" for="gemini-key">Google AI Studio API key</label>
+          <input type="password" id="gemini-key" autocomplete="off" spellcheck="false" autocapitalize="none" autocorrect="off">
+          <div class="dialog-actions">
+            <button type="submit" class="primary-button" id="save-gemini">Connect</button>
+            <button type="button" class="secondary-button" id="remove-gemini" hidden>Disconnect</button>
+            <a class="text-button" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">Get a key <span data-icon="external-link"></span></a>
+          </div>
+        </div>
+        <p class="field-hint" id="gemini-message" role="status"></p>
+      </form>
+    </div>
+  </dialog>
+
+  <dialog id="login-dialog">
+    <form id="login-form">
+      <div class="dialog-heading"><h2>Open your household list</h2></div>
+      <label class="field-label" for="access-key">Household access key</label>
+      <input id="access-key" type="password" autocomplete="current-password" maxlength="512" required>
+      <p id="login-error" class="field-hint" role="status"></p>
+      <button class="primary-button" type="submit">Unlock</button>
+    </form>
+  </dialog>
+
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>

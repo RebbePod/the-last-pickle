@@ -1,0 +1,91 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { join } from 'node:path';
+import { test } from 'node:test';
+
+const accessKey = 'test-household-access-key';
+
+async function startHousehold(file) {
+  const processEnv = {
+    ...process.env, HOST: '127.0.0.1', PORT: '0', PANTRY_DATA_FILE: file, PANTRY_ACCESS_KEY: accessKey,
+  };
+  const server = spawn(process.execPath, ['server.mjs'], { env: processEnv });
+  let base;
+  try {
+    const line = await Promise.race([
+      once(server.stdout, 'data').then(([data]) => String(data)),
+      once(server, 'exit').then(([code]) => { throw new Error(`Test server exited with code ${code}`); }),
+    ]);
+    base = `http://${line.trim().split(' ').at(-1)}`;
+  } catch (error) {
+    server.kill();
+    throw error;
+  }
+
+  async function signIn() {
+    const response = await fetch(`${base}/api/session`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ key: accessKey }),
+    });
+    assert.equal(response.status, 200);
+    const cookie = response.headers.get('set-cookie').split(';')[0];
+    return (path, { method = 'GET', body } = {}) => fetch(`${base}${path}`, {
+      method,
+      headers: { Cookie: cookie, ...(body ? { 'Content-Type': 'application/json' } : {}) },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+  }
+
+  async function stop() {
+    const stopped = once(server, 'exit');
+    server.kill();
+    await stopped;
+  }
+
+  return { base, signIn, stop };
+}
+
+test('shared lists deduplicate simultaneous scans and remember barcode names after restart', { timeout: 12000 }, async () => {
+  await mkdir('data', { recursive: true });
+  const directory = await mkdtemp(join('data', 'test-'));
+  const file = join(directory, 'household.json');
+  let household;
+  try {
+    household = await startHousehold(file);
+    assert.equal((await fetch(`${household.base}/api/state`)).status, 401);
+    const pantryPhone = await household.signIn();
+    const shoppingPhone = await household.signIn();
+    const body = { name: 'Oat milk', source: 'barcode', listId: 'groceries', code: '012345678905' };
+    const additions = await Promise.all([pantryPhone, shoppingPhone].map(async device => {
+      const response = await device('/api/items', { method: 'POST', body });
+      assert.equal(response.status, 200);
+      return response.json();
+    }));
+    assert.equal(additions.filter(addition => addition.duplicate).length, 1);
+    assert.equal(additions[0].item.id, additions[1].item.id);
+    const item = additions[0].item;
+    const separateList = await shoppingPhone('/api/items', { method: 'POST', body: { ...body, listId: 'costco' } });
+    assert.equal((await separateList.json()).duplicate, false);
+    const pickedUp = await shoppingPhone(`/api/items/${item.id}`, { method: 'PATCH', body: { checked: true } });
+    assert.equal(pickedUp.status, 200);
+    assert.equal((await pickedUp.json()).item.checked, true);
+    const shared = await (await pantryPhone('/api/state')).json();
+    assert.equal(shared.items.find(entry => entry.id === item.id).checked, true);
+    await household.stop();
+    household = undefined;
+
+    household = await startHousehold(file);
+    const afterRestart = await household.signIn();
+    const persisted = await (await afterRestart('/api/state')).json();
+    assert.equal(persisted.items.length, 2);
+    assert.equal(persisted.items.find(entry => entry.id === item.id).checked, true);
+    const remembered = await (await afterRestart(`/api/products/${body.code}`)).json();
+    assert.deepEqual(remembered, { name: 'Oat milk' });
+  } finally {
+    await household?.stop();
+    await rm(directory, { recursive: true, force: true });
+  }
+});

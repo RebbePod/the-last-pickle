@@ -1,0 +1,937 @@
+import '@fontsource-variable/bricolage-grotesque';
+import '@fontsource-variable/inter';
+import './style.css';
+import { drawFrame, drawPhoto, jpegFrame, readBarcode, readLabel, spokenName } from './capture.js';
+import { brandWords, combineScan, defaultRoutes, parseRoutes, storeWebsite } from './scan-rules.js';
+import { appUrl } from './paths.js';
+
+const icons = import.meta.glob('/node_modules/lucide-static/icons/{barcode,camera,check,chevron-down,external-link,image,image-up,keyboard,list-checks,mic,plus,scan-line,scan-text,settings-2,shopping-basket,store,trash-2,video-off,x}.svg', {
+  eager: true, query: '?raw', import: 'default',
+});
+const icon = name => icons[`/node_modules/lucide-static/icons/${name}.svg`] || '';
+document.querySelectorAll('[data-icon]').forEach(element => {
+  element.innerHTML = icon(element.dataset.icon);
+  element.querySelector('svg')?.setAttribute('aria-hidden', 'true');
+});
+const $ = id => document.getElementById(id);
+
+const destinations = $('destination');
+const video = $('camera');
+const scanner = $('scanner');
+const scanTarget = scanner.querySelector('.scan-target');
+const canvas = document.createElement('canvas');
+const sources = {
+  barcode: { icon: 'barcode', name: 'Barcode' },
+  label: { icon: 'scan-text', name: 'Label' },
+  photo: { icon: 'image', name: 'Photo' },
+  voice: { icon: 'mic', name: 'Voice' },
+  manual: { icon: 'keyboard', name: 'Typed' },
+};
+
+const defaultHint = 'Place one item in the frame.';
+const designs = new Set(['tile', 'receipt', 'film']);
+const query = new URLSearchParams(location.search);
+const embedded = query.get('embed') === '1';
+
+function readSettings() {
+  const defaults = { ding: true, speak: false, voice: false, awake: true, design: 'tile' };
+  try {
+    const current = localStorage.getItem('pantry.preferences');
+    if (current) return { ...defaults, ...JSON.parse(current) };
+    const old = JSON.parse(localStorage.getItem('pantry.settings') || '{}');
+    const migrated = { ...defaults, destination: old.destination, awake: old.awake ?? true };
+    localStorage.setItem('pantry.preferences', JSON.stringify(migrated));
+    localStorage.removeItem('pantry.settings');
+    return migrated;
+  } catch {
+    return defaults;
+  }
+}
+
+let settings = readSettings();
+let selected = settings.destination || 'groceries';
+let state = { revision: -1, lists: [], items: [], routes: defaultRoutes };
+let connection = 'connecting';
+let listRenderKey = '';
+let purchasedExpanded = false;
+let itemDraft;
+let toastTimer;
+let feedbackTimer;
+let undo;
+let audio;
+let stream;
+let cameraRequest = 0;
+let starting = false;
+let working = false;
+let recognition;
+let wakeLock;
+let scanTimer;
+let heldCode;
+let lastSeen = 0;
+
+function saveSettings() {
+  try { localStorage.setItem('pantry.preferences', JSON.stringify(settings)); }
+  catch { /* Some browser privacy modes disallow persistent settings. */ }
+}
+
+
+function setDesign(design, persist = false) {
+  const selectedDesign = designs.has(design) ? design : 'tile';
+  document.body.dataset.design = selectedDesign;
+  const themeColor = { tile: '#f4f6fc', receipt: '#f7f0e4', film: '#eaf1e8' }[selectedDesign];
+  document.querySelector('meta[name="theme-color"]').content = themeColor;
+  for (const button of document.querySelectorAll('[data-choose-design]')) {
+    button.setAttribute('aria-pressed', button.dataset.chooseDesign === selectedDesign);
+  }
+  if (persist) {
+    settings.design = selectedDesign;
+    saveSettings();
+    if (query.has('design')) {
+      query.delete('design');
+      history.replaceState(null, '', location.pathname + (query.size ? '?' + query : '') + location.hash);
+    }
+  }
+}
+
+function prepareChime() {
+  if (!settings.ding) return;
+  const Context = window.AudioContext || window.webkitAudioContext;
+  if (!Context) return;
+  try {
+    audio ??= new Context();
+    if (audio.state === 'suspended') void audio.resume().catch(() => {});
+  } catch { /* Sound is optional and browser-controlled. */ }
+}
+
+function ding() {
+  if (!settings.ding || !audio || audio.state !== 'running') return;
+  const now = audio.currentTime;
+  for (const [frequency, offset] of [[740, 0], [988, 0.055]]) {
+    const tone = audio.createOscillator();
+    const envelope = audio.createGain();
+    const start = now + offset;
+    tone.type = 'sine';
+    tone.frequency.value = frequency;
+    envelope.gain.setValueAtTime(0, start);
+    envelope.gain.linearRampToValueAtTime(0.065, start + 0.012);
+    envelope.gain.exponentialRampToValueAtTime(0.001, start + 0.22);
+    tone.connect(envelope).connect(audio.destination);
+    tone.start(start);
+    tone.stop(start + 0.23);
+  }
+}
+
+function showToast(message, { action, error = false } = {}) {
+  const toast = $('toast');
+  toast.dataset.error = error;
+  $('toast-text').textContent = message;
+  $('toast-undo').hidden = !action;
+  undo = action;
+  clearTimeout(toastTimer);
+  toast.hidden = false;
+  toastTimer = setTimeout(closeToast, action ? 15000 : 5500);
+}
+
+function closeToast() {
+  clearTimeout(toastTimer);
+  $('toast').hidden = true;
+}
+
+function hint(message, resetAfter = 0) {
+  clearTimeout(feedbackTimer);
+  $('scan-hint').textContent = message || defaultHint;
+  if (resetAfter) feedbackTimer = setTimeout(() => hint(), resetAfter);
+}
+
+function say(text) {
+  if (!settings.speak || !('speechSynthesis' in window)) return;
+  window.speechSynthesis.cancel();
+  const utterance = new SpeechSynthesisUtterance(text);
+  utterance.rate = 1.05;
+  window.speechSynthesis.speak(utterance);
+}
+
+function setConnection(value) {
+  if (connection === value) return;
+  connection = value;
+  $('station-status').dataset.state = value;
+  $('connection-text').textContent = { connecting: 'Connecting', online: 'Station ready', offline: 'Connection lost', locked: 'Locked' }[value];
+}
+
+async function request(path, { method = 'GET', body, timeout = 9000 } = {}) {
+  const options = { method, signal: AbortSignal.timeout(timeout) };
+  if (body !== undefined) {
+    options.headers = { 'Content-Type': 'application/json' };
+    options.body = JSON.stringify(body);
+  }
+  let response;
+  try {
+    response = await fetch(appUrl(path), options);
+  } catch (cause) {
+    if (!path.startsWith('/api/products/')) setConnection('offline');
+    throw new Error('Could not connect. Check your connection and try again.', { cause });
+  }
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    if (response.status === 401 && path !== '/api/session') openLogin();
+    throw Object.assign(new Error(payload.error || `The request failed (HTTP ${response.status}). Try again.`), { status: response.status });
+  }
+  if (!path.startsWith('/api/products/')) setConnection('online');
+  return payload;
+}
+
+function openLogin() {
+  setConnection('locked');
+  stopCamera();
+  stopVoice();
+  if (!$('login-dialog').open) $('login-dialog').showModal();
+}
+
+function applyState(next) {
+  if (next.revision < state.revision) return;
+  state = { ...next, routes: next.routes || defaultRoutes };
+  if (!state.lists.some(list => list.id === selected)) selected = state.lists[0]?.id;
+  $('sample-note').hidden = !state.demo || embedded;
+  renderGeminiSettings();
+  renderHomeAssistantSettings();
+  renderLists();
+}
+
+async function refresh() {
+  try {
+    applyState(await request('/api/state'));
+  } catch {
+    if (connection !== 'locked') setConnection('offline');
+  }
+}
+
+function renderLists() {
+  const active = state.items.filter(item => item.listId === selected);
+  const pending = active.filter(item => !item.checked);
+  const purchased = active.filter(item => item.checked);
+  const key = JSON.stringify([state.lists, state.routes, selected, active, purchasedExpanded]);
+  if (key === listRenderKey) return;
+  listRenderKey = key;
+  const lastFocus = document.activeElement?.dataset?.focusItem;
+  destinations.replaceChildren(...state.lists.map(list => new Option(list.name, list.id, false, list.id === selected)));
+  const activeList = state.lists.find(list => list.id === selected);
+  const website = storeWebsite(activeList?.website || state.routes.find(rule => brandWords(rule.store) === brandWords(activeList?.name))?.website);
+  $('store-website').hidden = !website;
+  if (website) $('store-website').href = website;
+  for (const control of [destinations, $('quick-name'), $('quick-add')]) control.disabled = !selected;
+  $('item-count').textContent = `${pending.length} ${pending.length === 1 ? 'item' : 'items'}`;
+  $('items').replaceChildren(...pending.map(itemRow));
+  if (pending.length === 0) {
+    const message = document.createElement('p');
+    message.className = 'empty-list';
+    message.textContent = selected ? 'No items yet.' : 'Connecting to your shopping list…';
+    $('items').append(message);
+  }
+  $('purchased-count').textContent = `Picked up (${purchased.length})`;
+  $('purchased-section').hidden = purchased.length === 0;
+  $('purchased-toggle').setAttribute('aria-expanded', purchasedExpanded);
+  $('purchased').hidden = !purchasedExpanded;
+  $('purchased').replaceChildren(...purchased.map(itemRow));
+  if (lastFocus) {
+    const replacement = Array.from($('list-panel').querySelectorAll('[data-focus-item]'))
+      .find(element => element.dataset.focusItem === lastFocus && !element.closest('[hidden]'));
+    (replacement || (purchased.length && !purchasedExpanded ? $('purchased-toggle') : $('quick-name'))).focus({ preventScroll: true });
+  }
+}
+
+function itemRow(item) {
+  const row = document.createElement('div');
+  row.className = 'list-item';
+  const toggle = document.createElement('button');
+  toggle.type = 'button';
+  toggle.className = 'item-toggle';
+  toggle.dataset.focusItem = item.id;
+  toggle.setAttribute('role', 'checkbox');
+  toggle.setAttribute('aria-checked', item.checked);
+  const box = document.createElement('span');
+  box.className = 'item-box';
+  box.setAttribute('aria-hidden', 'true');
+  if (item.checked) box.innerHTML = icon('check');
+  const label = document.createElement('span');
+  label.className = 'item-name';
+  label.textContent = item.name;
+  toggle.append(box, label);
+  toggle.addEventListener('click', () => updateItem(item, !item.checked));
+  row.append(toggle);
+
+  if (!item.checked) {
+    const source = sources[item.source] || sources.manual;
+    const badge = document.createElement('span');
+    badge.className = 'item-source';
+    badge.title = source.name;
+    badge.setAttribute('aria-label', `Added by ${source.name.toLowerCase()}`);
+    badge.innerHTML = icon(source.icon);
+    row.append(badge);
+  }
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'remove-item';
+  button.setAttribute('aria-label', `Remove ${item.name}`);
+  button.title = 'Remove from list';
+  button.innerHTML = icon('x');
+  button.addEventListener('click', () => removeItem(item.id, `Removed ${item.name}.`, item.checked ? null : item));
+  row.append(button);
+
+  return row;
+}
+
+async function updateItem(item, checked) {
+  try {
+    const data = await request(`/api/items/${item.id}`, { method: 'PATCH', body: { checked } });
+    applyState(data.state);
+    if (checked) showToast(`Picked up ${item.name}.`, { action: () => updateItem(item, false) });
+  } catch (error) {
+    showToast(error.message, { error: true });
+  }
+}
+
+async function removeItem(id, message, restore) {
+  try {
+    const data = await request(`/api/items/${id}`, { method: 'DELETE', body: {} });
+    applyState(data.state);
+    showToast(message, { action: restore ? () => addItem(restore.name, restore.source, { ...restore, playChime: false }).catch(error => showToast(error.message, { error: true })) : undefined });
+    hint();
+  } catch (error) {
+    showToast(error.message, { error: true });
+  }
+}
+
+
+async function addItem(name, source, { code, brand, routeBrand, listId = selected, playChime = true } = {}) {
+  if (!name.trim()) throw new Error('Enter an item name.');
+  const data = await request('/api/items', { method: 'POST', body: { name, listId, source, code, brand, routeBrand } });
+  applyState(data.state);
+  const list = state.lists.find(entry => entry.id === data.item.listId);
+  if (data.duplicate) {
+    const message = `${data.item.name} is already on ${list.name}.`;
+    hint(message, 3500);
+    showToast(message);
+    return;
+  }
+  const message = `Added ${data.item.name} to ${list.name}.`;
+  hint(message, 4000);
+  showToast(message, { action: () => removeItem(data.item.id, `Removed ${data.item.name}.`) });
+  if (playChime) ding();
+  if (source !== 'manual') say(message);
+}
+
+function selectList(id) {
+  selected = id;
+  settings.destination = id;
+  saveSettings();
+  purchasedExpanded = false;
+  renderLists();
+}
+
+
+function openItem({ source = 'manual', name = '', code, brand, route, description, suggestions = [], listId = selected, jpeg } = {}) {
+  if (!listId && !route) {
+    showToast('Wait for your shopping list to load.', { error: true });
+    return;
+  }
+  const destination = $('item-destination');
+  destination.replaceChildren(...state.lists.map(list => new Option(list.name, list.id)));
+  const routedList = route && state.lists.find(list => brandWords(list.name) === brandWords(route.store));
+  if (route && !routedList) destination.prepend(new Option(route.store, 'brand-route'));
+  destination.value = route ? routedList?.id || 'brand-route' : listId;
+  itemDraft = { source, code, brand, route, listId, playChime: !name && !suggestions.length };
+  $('item-title').textContent = jpeg || code ? 'Review scan' : 'Add an item';
+  $('item-description').textContent = description || '';
+  $('item-description').hidden = !description;
+  $('item-route').hidden = !route;
+  $('item-route').textContent = route ? `${route.brand} → ${route.store}` : '';
+  $('reject-scan').textContent = jpeg || code ? 'Reject' : 'Cancel';
+  const photo = $('item-photo');
+  photo.hidden = !jpeg;
+  if (jpeg) photo.src = URL.createObjectURL(jpeg);
+  $('item-name').value = name.slice(0, 120);
+  const suggestionList = $('item-suggestions');
+  suggestionList.hidden = suggestions.length === 0;
+  suggestionList.replaceChildren(...suggestions.map(suggestion => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = suggestion;
+    button.setAttribute('aria-pressed', suggestion === name);
+    button.addEventListener('click', () => {
+      $('item-name').value = suggestion;
+      updateSuggestionSelection();
+    });
+    return button;
+  }));
+  $('item-dialog').showModal();
+  if (name) $('item-name').select();
+}
+
+function updateSuggestionSelection() {
+  const name = $('item-name').value.trim().toLowerCase();
+  for (const button of $('item-suggestions').children) {
+    button.setAttribute('aria-pressed', button.textContent.toLowerCase() === name);
+  }
+}
+
+function syncPage() {
+  const page = location.hash === '#lists' ? 'lists' : 'station';
+  document.body.dataset.page = page;
+  $('station-panel').hidden = page === 'lists';
+  $('page-title').innerHTML = page === 'lists' ? 'Shopping lists<span>.</span>' : 'Scan an item<span>.</span>';
+  $('page-description').textContent = page === 'lists' ? 'Pick a store and check off items as you shop.' : 'Barcode, label, or photo. One scan.';
+  document.querySelectorAll('.top-nav a').forEach(link => {
+    if (link.dataset.page === page) link.setAttribute('aria-current', 'page');
+    else link.removeAttribute('aria-current');
+  });
+  if (page === 'lists') {
+    stopCamera();
+    stopVoice();
+  }
+}
+
+
+function updateScanner() {
+  scanner.dataset.listening = Boolean(recognition);
+  scanner.classList.toggle('has-camera', Boolean(stream));
+  $('view-state').textContent = recognition ? 'Listening' : stream ? 'Camera on' : 'Camera off';
+  $('stop-camera').hidden = !stream;
+  $('voice-mode').hidden = !settings.voice;
+  $('voice-mode').setAttribute('aria-pressed', Boolean(recognition));
+  const action = $('camera-action');
+  action.disabled = starting || working;
+  $('upload-button').disabled = working;
+  $('camera-action-label').textContent = working ? 'Scanning…' : starting ? 'Starting…' : stream ? 'Scan item' : 'Start camera';
+}
+
+async function keepAwake() {
+  const shouldHold = settings.awake && stream && !document.hidden && document.body.dataset.page === 'station';
+  if (!shouldHold) {
+    const lock = wakeLock;
+    wakeLock = undefined;
+    await lock?.release().catch(() => {});
+    return;
+  }
+  if (!navigator.wakeLock || (wakeLock && !wakeLock.released)) return;
+  try {
+    const lock = await navigator.wakeLock.request('screen');
+    if (!stream || !settings.awake || document.hidden || (wakeLock && !wakeLock.released)) await lock.release();
+    else wakeLock = lock;
+  } catch { /* Low power mode and some browsers may decline the lock. */ }
+}
+
+async function startCamera() {
+  if (stream || starting) return;
+  if (!navigator.mediaDevices?.getUserMedia) {
+    hint('Camera access needs a secure browser. You can still use a photo.');
+    showToast('Open The Last Pickle over HTTPS to use the camera.', { error: true });
+    return;
+  }
+  const requestId = ++cameraRequest;
+  starting = true;
+  updateScanner();
+  try {
+    const media = await navigator.mediaDevices.getUserMedia({
+      audio: false,
+      video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } },
+    });
+    if (requestId !== cameraRequest) {
+      media.getTracks().forEach(track => track.stop());
+      return;
+    }
+    stream = media;
+    media.getVideoTracks().forEach(track => track.addEventListener('ended', () => {
+      if (stream === media) {
+        stopCamera();
+        hint('Camera disconnected. Start it again or use a photo.');
+      }
+    }));
+    video.srcObject = media;
+    video.hidden = false;
+    await video.play();
+    if (requestId !== cameraRequest) return;
+    hint();
+    void keepAwake();
+    scheduleScan();
+  } catch (error) {
+    if (requestId !== cameraRequest) return;
+    stopCamera();
+    hint(error.name === 'NotAllowedError'
+      ? 'Allow camera access in your browser or use a photo.'
+      : 'Camera unavailable. Try a photo or type an item.');
+  } finally {
+    if (requestId === cameraRequest) {
+      starting = false;
+      updateScanner();
+    }
+  }
+}
+
+function stopCamera() {
+  cameraRequest += 1;
+  starting = false;
+  clearTimeout(scanTimer);
+  stream?.getTracks().forEach(track => track.stop());
+  stream = undefined;
+  video.srcObject = null;
+  video.hidden = true;
+  heldCode = undefined;
+  void keepAwake();
+  updateScanner();
+}
+
+function scheduleScan() {
+  clearTimeout(scanTimer);
+  if (stream) scanTimer = setTimeout(scanFrame, 310);
+}
+
+async function scanFrame() {
+  const activeStream = stream;
+  if (!activeStream) return;
+  try {
+    if (video.readyState < 2 || working || document.hidden || document.querySelector('dialog[open]')) return;
+    const code = await readBarcode(drawFrame(video, scanTarget, canvas, 720));
+    if (stream !== activeStream || working || document.querySelector('dialog[open]')) return;
+    if (!code) {
+      if (performance.now() - lastSeen > 1400) heldCode = undefined;
+      return;
+    }
+    lastSeen = performance.now();
+    if (code === heldCode) return;
+    heldCode = code;
+    const image = drawFrame(video, scanTarget, document.createElement('canvas'), 1500);
+    const listId = selected;
+    await runCapture(() => scanItem(image, listId, { code, active: () => stream === activeStream }));
+    lastSeen = performance.now();
+  } catch (error) {
+    if (stream === activeStream) {
+      stopCamera();
+      hint('Barcode scanning paused. Restart the camera or use a photo.');
+      showToast(error.message, { error: true });
+    }
+  } finally {
+    scheduleScan();
+  }
+}
+
+async function findProduct(code) {
+  const local = await request(`/api/products/${code}`).catch(error => {
+    if (error.status !== 502) throw error;
+    return { lookupInBrowser: true };
+  });
+  if (!local.lookupInBrowser) return local;
+  const response = await fetch(
+    `https://world.openfoodfacts.org/api/v2/product/${code}?fields=product_name,product_name_en,brands`,
+    { signal: AbortSignal.timeout(4800), credentials: 'omit', referrerPolicy: 'no-referrer' },
+  );
+  if (response.status === 404) return { name: null };
+  if (!response.ok) throw new Error('Product lookup is unavailable.');
+  const { product } = await response.json();
+  return { name: product?.product_name_en?.trim() || product?.product_name?.trim() || null, brand: product?.brands?.trim() || '' };
+}
+
+
+async function imageEvidence(jpeg) {
+  const response = await fetch(appUrl('api/recognize'), {
+    method: 'POST', headers: { 'Content-Type': 'image/jpeg' }, body: jpeg, signal: AbortSignal.timeout(30000),
+  });
+  const result = await response.json().catch(() => ({}));
+  if (response.status === 401) openLogin();
+  if (!response.ok) throw new Error(result.error || 'Image recognition is unavailable.');
+  return result;
+}
+
+async function scanItem(image, listId, { code, active = () => document.body.dataset.page === 'station' } = {}) {
+  hint('Checking for a barcode…');
+  code ??= await readBarcode(image, true).catch(() => null);
+  let product;
+  if (code) {
+    hint('Looking up the barcode…');
+    product = await findProduct(code).catch(() => null);
+    if (product?.name) {
+      if (!active() || document.querySelector('dialog[open]')) return;
+      const { route, brand } = combineScan({ product, routes: state.routes });
+      await addItem(product.name, 'barcode', { code, listId, routeBrand: route?.brand, brand });
+      return;
+    }
+  }
+
+  hint('Checking the label and appearance…');
+  const jpeg = await jpegFrame(image);
+  if (!jpeg) throw new Error('Could not prepare this image.');
+  const [textResult, imageResult] = await Promise.allSettled([readLabel(image), imageEvidence(jpeg)]);
+  if (!active() || document.querySelector('dialog[open]')) return;
+  const ocr = textResult.status === 'fulfilled' ? textResult.value : null;
+  const photo = imageResult.status === 'fulfilled' ? imageResult.value : null;
+  const result = combineScan({ product, ocr, photo, routes: state.routes });
+  const found = result.name || result.suggestions.length;
+  const description = found ? 'Check the match before adding.'
+    : code ? 'Barcode read. No product match yet.'
+    : !ocr && !photo ? 'Scan unavailable. Enter the name or try another photo.'
+    : 'No clear match. Enter the name or try another photo.';
+  hint(found ? 'Match ready' : 'No clear match', 3500);
+  if (found) ding();
+  openItem({ ...result, description, code, listId, jpeg });
+}
+
+async function runCapture(capture) {
+  if (working) return;
+  working = true;
+  updateScanner();
+  try {
+    await capture();
+  } catch (error) {
+    hint('Scan could not finish. Try again or type the item.');
+    showToast(error.message, { error: true });
+  } finally {
+    working = false;
+    updateScanner();
+    scheduleScan();
+  }
+}
+
+function stopVoice() {
+  const current = recognition;
+  recognition = undefined;
+  current?.abort();
+  updateScanner();
+}
+
+function startVoice() {
+  const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SpeechRecognition) {
+    openItem({ description: 'Voice entry is unavailable in this browser. You can use your keyboard’s dictation or type an item.' });
+    return;
+  }
+  const session = new SpeechRecognition();
+  const listId = selected;
+  session.lang = navigator.language || 'en-US';
+  session.continuous = false;
+  session.interimResults = false;
+  recognition = session;
+  session.onresult = async event => {
+    if (recognition !== session) return;
+    const name = spokenName(event.results[0][0].transcript);
+    if (!name) {
+      hint('I did not catch the item name. Try again.');
+      return;
+    }
+    try {
+      await addItem(name, 'voice', { listId });
+    } catch (error) {
+      hint();
+      showToast(error.message, { error: true });
+    }
+  };
+  session.onerror = event => {
+    if (recognition !== session) return;
+    hint(event.error === 'not-allowed'
+      ? 'Allow microphone access or use keyboard dictation.'
+      : 'Voice entry could not complete. Try again or type the item.');
+  };
+  session.onend = () => {
+    if (recognition === session) {
+      recognition = undefined;
+      if ($('scan-hint').textContent === 'Listening for an item…') hint('I did not catch an item. Try again.');
+      updateScanner();
+    }
+  };
+  try {
+    session.start();
+    hint('Listening for an item…');
+    updateScanner();
+  } catch {
+    stopVoice();
+    hint('Voice entry could not start. You can type the item instead.');
+  }
+}
+
+
+function toggleVoice() {
+  if (recognition) {
+    stopVoice();
+    hint();
+    return;
+  }
+  stopCamera();
+  startVoice();
+}
+
+async function submitWith(button, action) {
+  if (button.disabled) return;
+  button.disabled = true;
+  try {
+    await action();
+  } catch (error) {
+    showToast(error.message, { error: true });
+  } finally {
+    button.disabled = false;
+  }
+}
+
+$('item-form').addEventListener('submit', event => {
+  event.preventDefault();
+  const draft = itemDraft;
+  void submitWith($('item-submit'), async () => {
+    const choice = $('item-destination').value;
+    await addItem($('item-name').value, draft.source, {
+      ...draft,
+      listId: choice === 'brand-route' ? draft.listId : choice,
+      routeBrand: choice === 'brand-route' ? draft.route.brand : undefined,
+    });
+    $('item-dialog').close();
+  });
+});
+$('quick-form').addEventListener('submit', event => {
+  event.preventDefault();
+  const input = $('quick-name');
+  const name = input.value;
+  void submitWith($('quick-add'), async () => {
+    await addItem(name, 'manual');
+    if (input.value === name) input.value = '';
+  });
+});
+$('list-form').addEventListener('submit', event => {
+  event.preventDefault();
+  void submitWith($('list-submit'), async () => {
+    const data = await request('/api/lists', { method: 'POST', body: { name: $('list-name').value, website: $('list-website').value } });
+    applyState(data.state);
+    selectList(data.list.id);
+    $('list-dialog').close();
+    showToast(`Created ${data.list.name}.`);
+  });
+});
+$('new-list').addEventListener('click', () => {
+  $('list-name').value = '';
+  $('list-website').value = '';
+  $('list-dialog').showModal();
+});
+$('type-item').addEventListener('click', () => openItem());
+$('item-name').addEventListener('input', updateSuggestionSelection);
+
+$('voice-mode').addEventListener('click', toggleVoice);
+$('stop-camera').addEventListener('click', () => {
+  stopCamera();
+  hint();
+});
+$('camera-action').addEventListener('click', () => {
+  stopVoice();
+  if (!stream) return void startCamera();
+  if (video.readyState >= 2) {
+    const activeStream = stream;
+    const image = drawFrame(video, scanTarget, document.createElement('canvas'), 1500);
+    const listId = selected;
+    void runCapture(() => scanItem(image, listId, { active: () => stream === activeStream }));
+  }
+});
+$('upload-button').addEventListener('click', () => {
+  if (!working) $('photo-input').click();
+});
+$('photo-input').addEventListener('change', event => {
+  const file = event.target.files[0];
+  event.target.value = '';
+  if (!file) return;
+  if (file.size > 25 * 1024 * 1024) {
+    showToast('Use a photo smaller than 25 MB.', { error: true });
+    return;
+  }
+  const listId = selected;
+  void runCapture(async () => {
+    hint('Opening the photo…');
+    let image;
+    try { image = await drawPhoto(file); }
+    catch { throw new Error('This image could not open. Try a JPEG or PNG photo.'); }
+    await scanItem(image, listId);
+  });
+});
+$('item-dialog').addEventListener('close', () => {
+  const photo = $('item-photo');
+  if (photo.hasAttribute('src')) URL.revokeObjectURL(photo.src);
+  photo.removeAttribute('src');
+});
+$('open-settings').addEventListener('click', () => {
+  $('brand-rules').value = state.routes.map(rule =>
+    `${rule.brand} = ${rule.store}${rule.website ? ' | ' + rule.website : ''}`).join('\n');
+  $('routes-status').textContent = '';
+  $('gemini-message').textContent = '';
+  $('gemini-key').value = '';
+  $('home-assistant-message').textContent = '';
+  $('home-assistant-entity').value = state.homeAssistant?.entity || state.homeAssistant?.suggestedEntity || '';
+  $('home-assistant-token').value = '';
+  renderGeminiSettings();
+  renderHomeAssistantSettings();
+  $('settings-dialog').showModal();
+});
+$('settings-dialog').addEventListener('close', () => {
+  $('gemini-key').value = '';
+  $('home-assistant-token').value = '';
+});
+for (const [id, preference] of Object.entries({
+  'ding-feedback': 'ding', 'voice-input': 'voice', 'spoken-feedback': 'speak', 'keep-awake': 'awake',
+})) {
+  const control = $(id);
+  control.checked = settings[preference];
+  control.addEventListener('change', () => {
+    settings[preference] = control.checked;
+    if (preference === 'voice' && !control.checked) stopVoice();
+    if (preference === 'ding' && control.checked) prepareChime();
+    saveSettings();
+    updateScanner();
+    void keepAwake();
+  });
+}
+for (const button of document.querySelectorAll('[data-choose-design]')) {
+  button.addEventListener('click', () => setDesign(button.dataset.chooseDesign, true));
+}
+$('routes-form').addEventListener('submit', event => {
+  event.preventDefault();
+  void submitWith($('save-routes'), async () => {
+    const status = $('routes-status');
+    try {
+      const routes = parseRoutes($('brand-rules').value);
+      const data = await request('/api/routes', { method: 'PUT', body: { routes } });
+      applyState(data.state);
+      status.textContent = 'Rules saved.';
+    } catch (error) {
+      status.textContent = error.message;
+    }
+  });
+});
+
+function renderGeminiSettings() {
+  const mode = state.gemini || 'off';
+  $('gemini-status').textContent = mode === 'managed' ? 'Server managed' : mode === 'connected' ? 'Connected' : 'Off';
+  $('gemini-controls').hidden = mode === 'managed' || !state.webSetup;
+  $('remove-gemini').hidden = mode !== 'connected';
+  $('save-gemini').textContent = mode === 'connected' ? 'Replace key' : 'Connect';
+  if (!state.webSetup && mode !== 'managed') {
+    $('gemini-message').textContent = 'Set a household access key to enable web setup.';
+  }
+}
+
+async function changeGemini(method) {
+  const button = method === 'DELETE' ? $('remove-gemini') : $('save-gemini');
+  if ($('remove-gemini').disabled || $('save-gemini').disabled) return;
+  $('remove-gemini').disabled = $('save-gemini').disabled = true;
+  const message = $('gemini-message');
+  message.textContent = method === 'DELETE' ? 'Disconnecting…' : 'Checking your key…';
+  try {
+    const body = method === 'DELETE' ? {} : { key: $('gemini-key').value };
+    applyState(await request('/api/gemini', { method, body, timeout: 15000 }));
+    $('gemini-key').value = '';
+    message.textContent = method === 'DELETE' ? 'Gemini disconnected.' : 'Gemini connected.';
+  } catch (error) {
+    message.textContent = error.message;
+  } finally {
+    button.disabled = false;
+    $('remove-gemini').disabled = $('save-gemini').disabled = false;
+  }
+}
+
+$('gemini-form').addEventListener('submit', event => {
+  event.preventDefault();
+  void changeGemini('PUT');
+});
+$('remove-gemini').addEventListener('click', () => void changeGemini('DELETE'));
+
+function renderHomeAssistantSettings() {
+  const integration = state.homeAssistant;
+  const connected = Boolean(integration?.configured && integration?.entity);
+  const setup = Boolean(integration?.available && state.webSetup);
+  $('home-assistant-controls').hidden = !setup;
+  $('home-assistant-token-field').hidden = Boolean(integration?.managed);
+  $('remove-home-assistant').hidden = !connected;
+  $('home-assistant-status').textContent = connected ? 'Connected' : 'Off';
+  $('save-home-assistant').textContent = connected ? 'Change list' : 'Connect list';
+  $('home-assistant-hint').textContent = !integration?.available
+    ? 'Set the Home Assistant URL on the The Last Pickle server.'
+    : !setup ? 'Set a household access key before connecting a list here.'
+    : integration.error ? `${integration.pending} queued. ${integration.error} Retrying automatically.`
+    : connected && integration.pending ? `${integration.pending} queued for Home Assistant.`
+    : connected ? 'New items sync after the Undo window.' : '';
+}
+
+async function changeHomeAssistant(method) {
+  const connect = $('save-home-assistant');
+  const disconnect = $('remove-home-assistant');
+  if (connect.disabled || disconnect.disabled) return;
+  connect.disabled = disconnect.disabled = true;
+  const message = $('home-assistant-message');
+  message.textContent = method === 'DELETE' ? 'Disconnecting…' : 'Checking the to-do list…';
+  try {
+    const body = method === 'DELETE' ? {} : {
+      entity: $('home-assistant-entity').value.trim(), token: $('home-assistant-token').value,
+    };
+    applyState(await request('/api/home-assistant', { method, body, timeout: 12_000 }));
+    $('home-assistant-entity').value = state.homeAssistant.entity;
+    $('home-assistant-token').value = '';
+    message.textContent = method === 'DELETE' ? 'List disconnected.' : 'Home Assistant list connected.';
+  } catch (error) {
+    message.textContent = error.message;
+  } finally {
+    connect.disabled = disconnect.disabled = false;
+  }
+}
+
+$('home-assistant-form').addEventListener('submit', event => {
+  event.preventDefault();
+  void changeHomeAssistant('PUT');
+});
+$('remove-home-assistant').addEventListener('click', () => void changeHomeAssistant('DELETE'));
+
+$('login-dialog').addEventListener('cancel', event => event.preventDefault());
+$('login-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  const button = event.submitter;
+  if (button.disabled) return;
+  button.disabled = true;
+  try {
+    $('login-error').textContent = '';
+    applyState(await request('/api/session', { method: 'POST', body: { key: $('access-key').value } }));
+    $('access-key').value = '';
+    $('login-dialog').close();
+  } catch (error) {
+    $('login-error').textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
+});
+document.querySelectorAll('[data-close]').forEach(button => button.addEventListener('click', () => button.closest('dialog').close()));
+$('toast-close').addEventListener('click', closeToast);
+$('toast-undo').addEventListener('click', () => {
+  const action = undo;
+  closeToast();
+  void action?.();
+});
+destinations.addEventListener('change', event => selectList(event.target.value));
+$('purchased-toggle').addEventListener('click', () => {
+  purchasedExpanded = !purchasedExpanded;
+  renderLists();
+});
+window.addEventListener('hashchange', syncPage);
+window.addEventListener('online', refresh);
+window.addEventListener('offline', () => setConnection('offline'));
+window.addEventListener('pagehide', () => {
+  stopCamera();
+  stopVoice();
+});
+document.addEventListener('visibilitychange', () => {
+  void keepAwake();
+  if (!document.hidden && connection !== 'locked') void refresh();
+});
+setInterval(() => {
+  if (!document.hidden && connection !== 'locked') void refresh();
+}, 6500);
+if (embedded) {
+  document.body.dataset.embedded = 'true';
+}
+if (embedded || (window.self !== window.top && document.querySelector('base'))) {
+  document.querySelector('.embedded-open').hidden = false;
+}
+setDesign(query.get('design') || settings.design);
+window.addEventListener('pointerdown', prepareChime, { passive: true });
+window.addEventListener('keydown', prepareChime);
+syncPage();
+hint();
+updateScanner();
+void refresh();
