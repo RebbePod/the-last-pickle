@@ -42,7 +42,7 @@ export function createHomeAssistant({ address, token, send = fetch }) {
 
   return {
     async items(entity) {
-      const response = await action('get_items', entity, {}, true);
+      const response = await action('get_items', entity, { status: ['needs_action', 'completed'] }, true);
       const body = await response.json().catch(() => null);
       const items = body?.service_response?.[entity]?.items;
       if (!Array.isArray(items)) throw new Error('Home Assistant did not return the selected to-do list.');
@@ -50,6 +50,12 @@ export function createHomeAssistant({ address, token, send = fetch }) {
     },
     async append(entity, name) {
       await action('add_item', entity, { item: name });
+    },
+    async check(entity, uid, checked) {
+      await action('update_item', entity, { item: uid, status: checked ? 'completed' : 'needs_action' });
+    },
+    async remove(entity, uid) {
+      await action('remove_item', entity, { item: uid });
     },
   };
 }
@@ -59,15 +65,19 @@ function sameTitle(items, name) {
 }
 
 export async function sendToHomeAssistant(job, client, recordBaseline, stillQueued) {
-  let items = sameTitle(await client.items(job.entity), job.name);
-  if (items.some(item => item.status === 'needs_action')) return;
-  if (job.baseline && items.some(item => item.uid && !job.baseline.includes(item.uid))) return;
+  const findAdded = items => items.find(item => item.uid && job.baseline && !job.baseline.includes(item.uid))
+    || items.find(item => item.uid && item.status === 'needs_action');
+  let snapshot = await client.items(job.entity);
+  const items = sameTitle(snapshot, job.name);
+  const existing = findAdded(items);
+  if (existing) return { snapshot, uid: existing.uid };
 
   const baseline = job.baseline || items.map(item => item.uid).filter(Boolean);
   if (!job.baseline && !(await recordBaseline(baseline))) return;
   if (!stillQueued()) return;
   await client.append(job.entity, job.name);
-  items = sameTitle(await client.items(job.entity), job.name);
-  if (items.some(item => item.status === 'needs_action' || (item.uid && !baseline.includes(item.uid)))) return;
+  snapshot = await client.items(job.entity);
+  const added = sameTitle(snapshot, job.name).find(item => item.uid && !baseline.includes(item.uid));
+  if (added) return { snapshot, uid: added.uid };
   throw new Error('Home Assistant has not confirmed the item yet.');
 }

@@ -10,7 +10,7 @@ The Last Pickle is a phone-first restock station for one household. Open it on a
 
 1. In Home Assistant OS, open **Settings → Apps → App store → ⋮ → Repositories** and add the URL of this GitHub repository.
 2. Find **The Last Pickle**, select **Install**, and start it. The local photo model downloads in the background after startup. Barcode and label scanning are available while it downloads.
-3. Open the app. To link Google Keep, install [Google Keep Sync](https://github.com/watkins-matt/home-assistant-google-keep-sync) through HACS and sync a checklist. In The Last Pickle, open **Settings → Google Keep via Home Assistant**, enter the synced list's `todo.*` entity ID, and select **Connect list**. Home Assistant supplies the app's internal credential.
+3. To link Google Keep, install [Google Keep Sync](https://github.com/watkins-matt/home-assistant-google-keep-sync) through HACS and select your checklists in the integration. In The Last Pickle, open **Settings → Google Keep via Home Assistant**, select a **Store list**, enter its `todo.*` entity ID, and select **Connect list**. Repeat for each store. Home Assistant supplies the app's internal credential.
 4. Open Home Assistant over HTTPS on your phone and grant camera access. The app is available through Home Assistant's sidebar.
 
 [App requirements and local installation](last_pickle/DOCS.md)
@@ -63,16 +63,16 @@ For a household-key-protected station, host the iframe and parent on the same si
 
 A same-origin web page or a server-side integration can use `GET /api/state` to read lists and `POST /api/items` with `name`, `listId`, and optionally `source` to add items. A protected server returns a session cookie from `POST /api/session` with the household key. Keep that key on the server side of integrations. Store URLs are ordinary links and can point to any HTTPS retailer.
 
-## Send new items to Google Keep via Home Assistant
+## Sync shopping lists with Google Keep
 
-[Google Keep Sync](https://github.com/watkins-matt/home-assistant-google-keep-sync) is a community integration installed through HACS. It uses `gkeepapi` on the Home Assistant server. Select the existing shared Keep checklist in the integration. In Home Assistant, open **Settings → Devices & services → Google Keep Sync → Entities** to find its ID, such as `todo.groceries`.
+[Google Keep Sync](https://github.com/watkins-matt/home-assistant-google-keep-sync) is a community integration installed through HACS. It uses `gkeepapi` on the Home Assistant server. Select the shared Keep checklists in the integration. In Home Assistant, open **Settings → Devices & services → Google Keep Sync → Entities** to find each list's ID, such as `todo.groceries`.
 
 1. Set `PANTRY_HA_URL` on the app server. Use the address reachable **from that server**. A private `.local` address normally requires hosting The Last Pickle on the home network or using an existing private network connection.
-2. Create a Home Assistant long-lived access token for an account with access to that entity. Enter it in **The Last Pickle → Settings → Google Keep via Home Assistant**, along with the entity ID. For server-managed installations, set `PANTRY_HA_TOKEN` instead. Web-entered tokens stay on the server in a separate private file beside `PANTRY_DATA_FILE`. Keep the Google account login in the Home Assistant integration.
-3. Add a new item in The Last Pickle. The app waits 15 seconds for Undo, then uses the Home Assistant to-do service to add it. Check the entity or the original Keep checklist. Connection or API errors appear in Settings and are retried.
+2. Create a Home Assistant long-lived access token for an account with access to the lists. Enter it when connecting the first store in **The Last Pickle → Settings → Google Keep via Home Assistant**. For server-managed installations, set `PANTRY_HA_TOKEN` instead. Web-entered tokens stay on the server in a separate private file beside `PANTRY_DATA_FILE`.
+3. Use **Store list** to connect each store to its own entity. Create a store with the **+** button beside **Shopping list** if needed.
 
-All new items use the connected to-do entity. The Last Pickle does not backfill existing items or import edits made in Keep. Undo before sending cancels the queued addition. Once sent, check off or remove the item in Home Assistant or Google Keep.
+Connected stores display the open and completed items from Home Assistant and refresh automatically. Check-offs and removals sync to the corresponding list. New items are sent after the 15-second Undo window. Changes made in Keep appear after Google Keep Sync updates Home Assistant. If sync fails, the app shows the last known list and retries.
 
 ## Run the whole app on Home Assistant OS
 
-Build a local Home Assistant app archive with `npm run package:ha`. Follow the included [installation guide](last_pickle/DOCS.md). The app opens through Home Assistant's sidebar and accesses the selected to-do entity with its Supervisor credential. Google Keep Sync still handles the shared Google Keep list.
+Build a local Home Assistant app archive with `npm run package:ha`. The app opens through Home Assistant's sidebar and uses its Supervisor credential to access the connected to-do lists. [Installation guide](last_pickle/DOCS.md)

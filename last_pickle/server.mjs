@@ -70,10 +70,54 @@ try {
   state = initialState;
 }
 
+state.haBindings ??= {};
+state.haSnapshots ??= {};
+state.haErrors ??= {};
+state.haQueue ??= [];
+if (isTodoEntity(state.haEntity) && state.lists.some(list => list.id === 'groceries')) {
+  state.haBindings.groceries = state.haEntity;
+  state.haQueue = state.haQueue.flatMap(job => {
+    const item = state.items.find(entry => entry.id === job.id);
+    if (!item || job.entity !== state.haEntity) return [];
+    return [{ ...job, type: 'add', listId: 'groceries', item: { ...item, listId: 'groceries' } }];
+  });
+  const migrated = new Set(state.haQueue.map(job => job.id));
+  state.items = state.items.filter(item => !migrated.has(item.id));
+}
+delete state.haEntity;
+
+function visibleItems(data) {
+  const items = new Map(data.items.filter(item => !data.haBindings[item.listId]).map(item => [item.id, item]));
+  for (const snapshot of Object.values(data.haSnapshots)) {
+    for (const { uid, ...item } of snapshot) items.set(item.id, item);
+  }
+  for (const job of data.haQueue) {
+    if (job.type === 'add') items.set(job.item.id, job.item);
+    else if (job.type === 'remove') items.delete(job.itemId);
+    else if (items.has(job.itemId)) items.set(job.itemId, { ...items.get(job.itemId), checked: job.checked });
+  }
+  return [...items.values()];
+}
+
+function replaceSnapshot(data, listId, remoteItems, addedUid, addedItem) {
+  const previous = new Map((data.haSnapshots[listId] || []).map(item => [item.uid, item]));
+  const snapshot = remoteItems.filter(item => typeof item?.uid === 'string' && item.uid && typeof item.summary === 'string').map(remote => {
+    const existing = remote.uid === addedUid ? addedItem : previous.get(remote.uid);
+    return {
+      id: existing?.id || createHash('sha256').update(JSON.stringify([listId, data.haBindings[listId], remote.uid])).digest('hex'),
+      listId, uid: remote.uid, name: remote.summary, checked: remote.status === 'completed',
+      source: existing?.source || 'home-assistant', ...(existing?.code ? { code: existing.code } : {}),
+    };
+  });
+  if (JSON.stringify(data.haSnapshots[listId]) === JSON.stringify(snapshot)) return false;
+  data.haSnapshots[listId] = snapshot;
+  return true;
+}
+
 const statusError = (status, message) => Object.assign(new Error(message), { status });
 const cleanName = (value, limit) => typeof value === 'string' ? value.trim().replace(/\s+/gu, ' ').slice(0, limit) : '';
 const publicState = () => ({
-  revision: state.revision, lists: state.lists, items: state.items, routes: state.routes || defaultRoutes, demo,
+  revision: state.revision, lists: state.lists, items: visibleItems(state), routes: state.routes || defaultRoutes, demo,
   gemini: environmentGeminiKey ? 'managed' : websiteGeminiKey ? 'connected' : 'off',
   webSetup: webSetupAllowed,
   homeAssistant: {
@@ -81,9 +125,12 @@ const publicState = () => ({
     suggestedEntity: isTodoEntity(suggestedHaEntity) ? suggestedHaEntity : '',
     configured: Boolean(homeAssistant),
     managed: Boolean(environmentHaToken),
-    entity: state.haEntity || '',
-    pending: (state.haQueue || []).length,
-    error: (state.haQueue || []).find(job => job.error)?.error || '',
+    entity: state.haBindings.groceries || '',
+    bindings: state.haBindings,
+    pending: state.haQueue.length,
+    error: state.haQueue.find(job => job.error)?.error || state.haErrors.groceries || '',
+    errors: Object.fromEntries(state.lists.map(({ id }) =>
+      [id, state.haQueue.find(job => job.listId === id && job.error)?.error || state.haErrors[id] || ''])),
   },
 });
 let writeQueue = Promise.resolve();
@@ -172,41 +219,93 @@ async function lookup(code) {
   return output;
 }
 
-let flushingHomeAssistant = false;
+const syncingLists = new Map();
+const nextPoll = new Map();
+const pollInterval = 6_000;
+let updatingHomeAssistant = false;
+let updatingListId;
 
-async function flushHomeAssistant() {
-  if (!homeAssistant || flushingHomeAssistant || updatingHomeAssistant) return;
-  const job = state.haQueue?.find(entry => entry.readyAt <= Date.now() && entry.entity === state.haEntity);
-  if (!job) return;
-  flushingHomeAssistant = true;
+function syncHomeAssistant() {
+  if (!homeAssistant || updatingHomeAssistant) return;
+  for (const [listId, entity] of Object.entries(state.haBindings)) {
+    if (syncingLists.has(listId)) continue;
+    const earlierNames = new Set();
+    const earlierItems = new Set();
+    const job = state.haQueue.find(entry => {
+      if (entry.listId !== listId) return false;
+      const key = cleanName(entry.name, 120).toLowerCase();
+      const itemId = entry.itemId || entry.id;
+      const blocked = earlierNames.has(key) || earlierItems.has(itemId);
+      earlierNames.add(key);
+      earlierItems.add(itemId);
+      return !blocked && entry.readyAt <= Date.now();
+    });
+    if (!job && (nextPoll.get(listId) || 0) > Date.now()) continue;
+    const task = syncHomeAssistantList(homeAssistant, listId, entity, job)
+      .catch(() => console.error('Could not save Home Assistant sync state.'))
+      .finally(() => {
+        nextPoll.set(listId, Date.now() + pollInterval);
+        syncingLists.delete(listId);
+      });
+    syncingLists.set(listId, task);
+  }
+}
+
+async function syncHomeAssistantList(client, listId, entity, job) {
   try {
-    await sendToHomeAssistant(job, homeAssistant, baseline => mutate(next => {
-      const pending = next.haQueue?.find(entry => entry.id === job.id);
-      if (!pending || pending.entity !== next.haEntity) return { changed: false };
-      pending.baseline = baseline;
-      return {};
-    }).then(result => result.changed !== false), () => state.haEntity === job.entity && state.haQueue?.some(entry => entry.id === job.id));
+    let snapshot;
+    let addedUid;
+    if (job?.type === 'add') {
+      const sent = await sendToHomeAssistant(job, client, baseline => mutate(next => {
+        const pending = next.haQueue.find(entry => entry.id === job.id);
+        if (!pending) return { changed: false };
+        pending.baseline = baseline;
+        return {};
+      }).then(result => result.changed !== false), () => state.haQueue.some(entry => entry.id === job.id));
+      if (!sent) return;
+      ({ snapshot, uid: addedUid } = sent);
+    } else {
+      snapshot = await client.items(entity);
+      if (job) {
+        const uid = job.uid || (state.haSnapshots[listId] || []).find(item => item.id === job.itemId)?.uid;
+        const current = uid && snapshot.find(item => item.uid === uid);
+        if (current && (job.type === 'remove' || (current.status === 'completed') !== job.checked)) {
+          if (job.type === 'remove') await client.remove(entity, uid);
+          else await client.check(entity, uid, job.checked);
+          snapshot = await client.items(entity);
+          const updated = snapshot.find(item => item.uid === uid);
+          if (job.type === 'remove' ? updated : updated && (updated.status === 'completed') !== job.checked) {
+            throw new Error('Home Assistant has not confirmed the change yet.');
+          }
+        }
+      }
+    }
     await mutate(next => {
-      const index = next.haQueue?.findIndex(entry => entry.id === job.id) ?? -1;
-      if (index < 0) return { changed: false };
-      next.haQueue.splice(index, 1);
-      return {};
+      const changed = replaceSnapshot(next, listId, snapshot, addedUid, job?.item);
+      const hadError = Boolean(next.haErrors[listId]);
+      delete next.haErrors[listId];
+      if (job) next.haQueue = next.haQueue.filter(entry => entry.id !== job.id);
+      if (addedUid) {
+        for (const pending of next.haQueue) if (pending.itemId === job.id) pending.uid = addedUid;
+      }
+      return { changed: changed || hadError || Boolean(job) };
     });
   } catch (error) {
     await mutate(next => {
-      const pending = next.haQueue?.find(entry => entry.id === job.id);
+      if (!job) {
+        const changed = next.haErrors[listId] !== error.message;
+        next.haErrors[listId] = error.message;
+        return { changed };
+      }
+      const pending = next.haQueue.find(entry => entry.id === job.id);
       if (!pending) return { changed: false };
       pending.attempts = (pending.attempts || 0) + 1;
       pending.error = error.message;
       pending.readyAt = Date.now() + Math.min(300_000, 30_000 * pending.attempts);
       return {};
-    }).catch(() => console.error('Could not save Home Assistant retry state.'));
-  } finally {
-    flushingHomeAssistant = false;
+    });
   }
 }
-
-let updatingHomeAssistant = false;
 
 async function writeHomeAssistantToken(token) {
   if (!token) {
@@ -230,25 +329,44 @@ async function updateHomeAssistant(request, response) {
   updatingHomeAssistant = true;
   try {
     const body = await readJson(request);
+    const listId = body.listId ?? 'groceries';
+    if (!state.lists.some(list => list.id === listId)) throw statusError(400, 'Select a store list.');
+    updatingListId = listId;
     const connecting = request.method === 'PUT';
     const entity = connecting ? body.entity : '';
-    const suppliedToken = typeof body.token === 'string' ? body.token.trim() : '';
-    const nextToken = environmentHaToken || (connecting ? suppliedToken || storedHaToken : '');
+    const suppliedToken = connecting && typeof body.token === 'string' ? body.token.trim() : '';
+    const otherLinks = Object.keys(state.haBindings).some(id => id !== listId);
+    const nextToken = environmentHaToken || (connecting || otherLinks ? suppliedToken || storedHaToken : '');
     const nextClient = createHomeAssistant({ address: haAddress, token: nextToken });
+    const previousEntity = state.haBindings[listId];
+    await syncingLists.get(listId);
+    let remoteItems;
     if (connecting) {
       if (!isTodoEntity(entity)) throw statusError(400, 'Enter a Home Assistant entity ID such as todo.groceries.');
+      if (Object.entries(state.haBindings).some(([id, bound]) => id !== listId && bound === entity)) {
+        throw statusError(409, 'That Home Assistant list is already connected to another store.');
+      }
       if (!nextClient || (suppliedToken && !/^[a-zA-Z0-9._-]{16,2048}$/.test(suppliedToken))) {
         throw statusError(400, 'Enter a Home Assistant long-lived access token.');
       }
-      try { await nextClient.items(entity); }
+      try { remoteItems = await nextClient.items(entity); }
       catch (error) { throw statusError(422, error.message); }
     }
     const tokenChanged = !environmentHaToken && nextToken !== storedHaToken;
     if (tokenChanged) await writeHomeAssistantToken(nextToken);
     try {
       await mutate(next => {
-        next.haEntity = entity;
-        next.haQueue = (next.haQueue || []).filter(job => job.entity === entity);
+        if (entity !== previousEntity) {
+          delete next.haSnapshots[listId];
+          next.haQueue = next.haQueue.filter(job => job.listId !== listId);
+        }
+        if (connecting) {
+          next.haBindings[listId] = entity;
+          replaceSnapshot(next, listId, remoteItems);
+        } else {
+          delete next.haBindings[listId];
+        }
+        delete next.haErrors[listId];
         return {};
       });
     } catch (error) {
@@ -257,8 +375,10 @@ async function updateHomeAssistant(request, response) {
     }
     if (!environmentHaToken) storedHaToken = nextToken;
     homeAssistant = nextClient;
+    nextPoll.delete(listId);
     return respond(response, 200, publicState());
   } finally {
+    updatingListId = undefined;
     updatingHomeAssistant = false;
   }
 }
@@ -356,8 +476,9 @@ const dataWrite = async (request, response, path) => {
         }
       }
       if (!name || !list) throw statusError(400, 'Enter an item and select a shopping list.');
+      if (list.id === updatingListId) throw statusError(409, 'This list connection is being updated. Try again shortly.');
       const code = typeof body.code === 'string' && validCode.test(body.code) ? body.code : null;
-      const duplicate = next.items.find(item => item.listId === list.id && !item.checked
+      const duplicate = visibleItems(next).find(item => item.listId === list.id && !item.checked
         && (item.name.toLowerCase() === name.toLowerCase() || (code && item.code === code)));
       if (duplicate) return { item: duplicate, duplicate: true, changed: false };
       const item = {
@@ -365,11 +486,9 @@ const dataWrite = async (request, response, path) => {
         source: validSources.has(body.source) ? body.source : 'manual',
         ...(code ? { code } : {}),
       };
-      next.items.unshift(item);
-      if (homeAssistant && next.haEntity) {
-        next.haQueue ??= [];
-        next.haQueue.push({ id: item.id, entity: next.haEntity, name, readyAt: Date.now() + undoWindow });
-      }
+      const entity = next.haBindings[list.id];
+      if (entity) next.haQueue.push({ id: item.id, type: 'add', listId: list.id, entity, name, item, readyAt: Date.now() + undoWindow });
+      else next.items.unshift(item);
       if (code) {
         const brand = cleanName(body.brand, 60);
         next.catalog[code] = brand ? { name, brand } : name;
@@ -379,15 +498,31 @@ const dataWrite = async (request, response, path) => {
 
     const match = /^\/api\/items\/([a-z0-9-]+)$/.exec(path);
     if (match && (request.method === 'PATCH' || request.method === 'DELETE')) {
-      const index = next.items.findIndex(item => item.id === match[1]);
-      if (index < 0) throw statusError(404, 'This item is no longer on the list.');
+      const item = visibleItems(next).find(entry => entry.id === match[1]);
+      if (!item) throw statusError(404, 'This item is no longer on the list.');
+      if (item.listId === updatingListId) throw statusError(409, 'This list connection is being updated. Try again shortly.');
+      if (request.method === 'PATCH' && typeof body.checked !== 'boolean') {
+        throw statusError(400, 'Provide the purchased status.');
+      }
+      const entity = next.haBindings[item.listId];
+      if (entity) {
+        const removing = request.method === 'DELETE';
+        const pendingAdd = next.haQueue.find(job => job.type === 'add' && job.id === item.id);
+        if (removing && pendingAdd && !pendingAdd.baseline) {
+          next.haQueue = next.haQueue.filter(job => job.id !== item.id && job.itemId !== item.id);
+        } else {
+          const uid = next.haSnapshots[item.listId]?.find(entry => entry.id === item.id)?.uid;
+          next.haQueue.push({
+            id: randomUUID(), type: removing ? 'remove' : 'check', itemId: item.id,
+            listId: item.listId, entity, uid, name: item.name, checked: body.checked, readyAt: Date.now(),
+          });
+        }
+        return removing ? {} : { item: { ...item, checked: body.checked } };
+      }
       if (request.method === 'DELETE') {
-        next.items.splice(index, 1);
-        if (next.haQueue) next.haQueue = next.haQueue.filter(job => job.id !== match[1]);
+        next.items = next.items.filter(entry => entry.id !== item.id);
         return {};
       }
-      if (typeof body.checked !== 'boolean') throw statusError(400, 'Provide the purchased status.');
-      const item = next.items[index];
       if (!body.checked && next.items.some(other => other.id !== item.id && !other.checked
         && other.listId === item.listId && (other.name.toLowerCase() === item.name.toLowerCase()
           || (item.code && other.code === item.code)))) {
@@ -488,6 +623,6 @@ const server = createServer(async (request, response) => {
   }
 });
 
-if (haAddress) setInterval(() => void flushHomeAssistant(), 1500).unref();
+if (haAddress) setInterval(syncHomeAssistant, 1500).unref();
 server.requestTimeout = 12000;
 server.listen(port, host, () => console.log(`The Last Pickle listening on ${host}:${server.address().port}`));

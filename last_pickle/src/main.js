@@ -27,6 +27,7 @@ const sources = {
   photo: { icon: 'image', name: 'Photo' },
   voice: { icon: 'mic', name: 'Voice' },
   manual: { icon: 'keyboard', name: 'Typed' },
+  'home-assistant': { icon: 'list-checks', name: 'Home Assistant' },
 };
 
 const defaultHint = 'Place one item in the frame.';
@@ -54,7 +55,8 @@ let selected = settings.destination || 'groceries';
 let state = { revision: -1, lists: [], items: [], routes: defaultRoutes };
 let connection = 'connecting';
 let listRenderKey = '';
-let purchasedExpanded = false;
+let haStoresRenderKey = '';
+let purchasedExpanded;
 let itemDraft;
 let toastTimer;
 let feedbackTimer;
@@ -210,10 +212,15 @@ async function refresh() {
 }
 
 function renderLists() {
+  const error = state.homeAssistant?.errors?.[selected];
+  const syncStatus = $('list-sync-error');
+  syncStatus.hidden = !error;
+  if (syncStatus.textContent !== (error || '')) syncStatus.textContent = error || '';
   const active = state.items.filter(item => item.listId === selected);
   const pending = active.filter(item => !item.checked);
   const purchased = active.filter(item => item.checked);
-  const key = JSON.stringify([state.lists, state.routes, selected, active, purchasedExpanded]);
+  const showPurchased = purchasedExpanded ?? Boolean(state.homeAssistant?.bindings?.[selected]);
+  const key = JSON.stringify([state.lists, state.routes, selected, active, showPurchased]);
   if (key === listRenderKey) return;
   listRenderKey = key;
   const lastFocus = document.activeElement?.dataset?.focusItem;
@@ -233,13 +240,13 @@ function renderLists() {
   }
   $('purchased-count').textContent = `Picked up (${purchased.length})`;
   $('purchased-section').hidden = purchased.length === 0;
-  $('purchased-toggle').setAttribute('aria-expanded', purchasedExpanded);
-  $('purchased').hidden = !purchasedExpanded;
+  $('purchased-toggle').setAttribute('aria-expanded', showPurchased);
+  $('purchased').hidden = !showPurchased;
   $('purchased').replaceChildren(...purchased.map(itemRow));
   if (lastFocus) {
     const replacement = Array.from($('list-panel').querySelectorAll('[data-focus-item]'))
       .find(element => element.dataset.focusItem === lastFocus && !element.closest('[hidden]'));
-    (replacement || (purchased.length && !purchasedExpanded ? $('purchased-toggle') : $('quick-name'))).focus({ preventScroll: true });
+    (replacement || (purchased.length && !showPurchased ? $('purchased-toggle') : $('quick-name'))).focus({ preventScroll: true });
   }
 }
 
@@ -268,7 +275,7 @@ function itemRow(item) {
     const badge = document.createElement('span');
     badge.className = 'item-source';
     badge.title = source.name;
-    badge.setAttribute('aria-label', `Added by ${source.name.toLowerCase()}`);
+    badge.setAttribute('aria-label', item.source === 'home-assistant' ? 'From Home Assistant' : `Added by ${source.name.toLowerCase()}`);
     badge.innerHTML = icon(source.icon);
     row.append(badge);
   }
@@ -328,7 +335,7 @@ function selectList(id) {
   selected = id;
   settings.destination = id;
   saveSettings();
-  purchasedExpanded = false;
+  purchasedExpanded = undefined;
   renderLists();
 }
 
@@ -799,10 +806,11 @@ $('open-settings').addEventListener('click', () => {
   $('gemini-message').textContent = '';
   $('gemini-key').value = '';
   $('home-assistant-message').textContent = '';
-  $('home-assistant-entity').value = state.homeAssistant?.entity || state.homeAssistant?.suggestedEntity || '';
   $('home-assistant-token').value = '';
   renderGeminiSettings();
   renderHomeAssistantSettings();
+  $('home-assistant-store').value = selected || '';
+  loadHomeAssistantStore();
   $('settings-dialog').showModal();
 });
 $('settings-dialog').addEventListener('close', () => {
@@ -880,40 +888,62 @@ $('remove-gemini').addEventListener('click', () => void changeGemini('DELETE'));
 
 function renderHomeAssistantSettings() {
   const integration = state.homeAssistant;
-  const connected = Boolean(integration?.configured && integration?.entity);
+  const bindings = integration?.bindings || {};
+  const store = $('home-assistant-store');
+  const storeOptions = state.lists.map(({ id, name }) => [id, bindings[id] ? `${name} · Connected` : name]);
+  const key = JSON.stringify(storeOptions);
+  if (key !== haStoresRenderKey) {
+    haStoresRenderKey = key;
+    const current = store.value || selected;
+    store.replaceChildren(...storeOptions.map(([id, name]) => new Option(name, id, false, id === current)));
+  }
+  const linked = Boolean(bindings[store.value]);
+  const count = Object.keys(bindings).length;
+  const error = integration?.errors?.[store.value];
   const setup = Boolean(integration?.available && state.webSetup);
   $('home-assistant-controls').hidden = !setup;
   $('home-assistant-token-field').hidden = Boolean(integration?.managed);
-  $('remove-home-assistant').hidden = !connected;
-  $('home-assistant-status').textContent = connected ? 'Connected' : 'Off';
-  $('save-home-assistant').textContent = connected ? 'Change list' : 'Connect list';
+  $('remove-home-assistant').hidden = !linked;
+  $('home-assistant-status').textContent = count ? `${count} linked` : 'Off';
+  $('save-home-assistant').textContent = linked ? 'Save connection' : 'Connect list';
   $('home-assistant-hint').textContent = !integration?.available
-    ? 'Set the Home Assistant URL on the The Last Pickle server.'
+    ? 'Set the Home Assistant URL on The Last Pickle server.'
     : !setup ? 'Set a household access key before connecting a list here.'
-    : integration.error ? `${integration.pending} queued. ${integration.error} Retrying automatically.`
-    : connected && integration.pending ? `${integration.pending} queued for Home Assistant.`
-    : connected ? 'New items sync after the Undo window.' : '';
+    : error ? `${error} Retrying automatically.`
+    : '';
+}
+
+function loadHomeAssistantStore() {
+  const listId = $('home-assistant-store').value;
+  const integration = state.homeAssistant;
+  $('home-assistant-entity').value = integration?.bindings?.[listId]
+    || (listId === 'groceries' ? integration?.suggestedEntity : '') || '';
+  $('home-assistant-message').textContent = '';
+  renderHomeAssistantSettings();
 }
 
 async function changeHomeAssistant(method) {
   const connect = $('save-home-assistant');
   const disconnect = $('remove-home-assistant');
+  const store = $('home-assistant-store');
   if (connect.disabled || disconnect.disabled) return;
-  connect.disabled = disconnect.disabled = true;
+  store.disabled = connect.disabled = disconnect.disabled = true;
   const message = $('home-assistant-message');
   message.textContent = method === 'DELETE' ? 'Disconnecting…' : 'Checking the to-do list…';
   try {
-    const body = method === 'DELETE' ? {} : {
-      entity: $('home-assistant-entity').value.trim(), token: $('home-assistant-token').value,
-    };
-    applyState(await request('/api/home-assistant', { method, body, timeout: 12_000 }));
-    $('home-assistant-entity').value = state.homeAssistant.entity;
+    const body = { listId: store.value };
+    if (method === 'PUT') {
+      body.entity = $('home-assistant-entity').value.trim();
+      body.token = $('home-assistant-token').value;
+    }
+    applyState(await request('/api/home-assistant', { method, body, timeout: 40_000 }));
+    loadHomeAssistantStore();
     $('home-assistant-token').value = '';
     message.textContent = method === 'DELETE' ? 'List disconnected.' : 'Home Assistant list connected.';
   } catch (error) {
     message.textContent = error.message;
   } finally {
-    connect.disabled = disconnect.disabled = false;
+    store.disabled = connect.disabled = disconnect.disabled = false;
   }
 }
 
@@ -922,6 +952,7 @@ $('home-assistant-form').addEventListener('submit', event => {
   void changeHomeAssistant('PUT');
 });
 $('remove-home-assistant').addEventListener('click', () => void changeHomeAssistant('DELETE'));
+$('home-assistant-store').addEventListener('change', loadHomeAssistantStore);
 
 $('login-dialog').addEventListener('cancel', event => event.preventDefault());
 $('login-form').addEventListener('submit', async event => {
@@ -949,7 +980,7 @@ $('toast-undo').addEventListener('click', () => {
 });
 destinations.addEventListener('change', event => selectList(event.target.value));
 $('purchased-toggle').addEventListener('click', () => {
-  purchasedExpanded = !purchasedExpanded;
+  purchasedExpanded = $('purchased-toggle').getAttribute('aria-expanded') !== 'true';
   renderLists();
 });
 window.addEventListener('hashchange', syncPage);

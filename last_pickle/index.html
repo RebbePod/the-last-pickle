@@ -76,6 +76,7 @@
           <a id="store-website" class="icon-button" aria-label="Open store website" title="Open store website" target="_blank" rel="noopener noreferrer" data-icon="external-link" hidden></a>
         </div>
         <div class="list-content">
+          <p class="field-hint" id="list-sync-error" role="status" hidden></p>
           <div class="items-header"><h3>To buy</h3><span id="item-count">0 items</span></div>
           <div class="items" id="items"></div>
           <div id="purchased-section" hidden>
@@ -156,8 +157,10 @@
       </form>
       <form id="home-assistant-form" class="settings-section">
         <h3>Google Keep via Home Assistant <span id="home-assistant-status"></span></h3>
-        <p>Send new items to a to-do list managed by Google Keep Sync.</p>
+        <p>Connect each store to its Home Assistant to-do list.</p>
         <div id="home-assistant-controls" hidden>
+          <label class="field-label" for="home-assistant-store">Store list</label>
+          <select id="home-assistant-store"></select>
           <label class="field-label" for="home-assistant-entity">To-do entity ID</label>
           <input id="home-assistant-entity" placeholder="todo.groceries" maxlength="155" autocomplete="off" spellcheck="false">
           <div id="home-assistant-token-field">
