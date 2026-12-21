@@ -48,11 +48,14 @@ function unitVectors({ data, dims }) {
 }
 
 async function openModel() {
+  if (process.env.PANTRY_DISABLE_LOCAL_VISION === '1') {
+    throw statusError(503, 'Local photo recognition is turned off.');
+  }
   try {
     await access(resolve(modelRoot, 'onnx/vision_model_quantized.onnx'));
     await access(resolve(modelRoot, 'onnx/text_model_quantized.onnx'));
   } catch {
-    throw statusError(503, 'Photo recognition is not set up on this The Last Pickle server.');
+    throw statusError(503, 'The local photo recognition model is not ready.');
   }
   const { AutoProcessor, AutoTokenizer, CLIPVisionModelWithProjection, CLIPTextModelWithProjection, RawImage } =
     await import('@huggingface/transformers');

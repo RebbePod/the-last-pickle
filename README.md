@@ -9,7 +9,7 @@ The Last Pickle is a phone-first restock station for one household. Open it on a
 ## Install from the Home Assistant App Store
 
 1. In Home Assistant OS, open **Settings → Apps → App store → ⋮ → Repositories** and add the URL of this GitHub repository.
-2. Find **The Last Pickle**, select **Install**, and start it. The first build downloads the dependencies and the local photo model.
+2. Find **The Last Pickle**, select **Install**, and start it. The local photo model downloads in the background after startup. Barcode and label scanning are available while it downloads.
 3. Open the app. To link Google Keep, install [Google Keep Sync](https://github.com/watkins-matt/home-assistant-google-keep-sync) through HACS and sync a checklist. In The Last Pickle, open **Settings → Google Keep via Home Assistant**, enter the synced list's `todo.*` entity ID, and select **Connect list**. Home Assistant supplies the app's internal credential.
 4. Open Home Assistant over HTTPS on your phone and grant camera access. The app is available through Home Assistant's sidebar.
 

@@ -1,10 +1,10 @@
 FROM node:24-bookworm-slim
 
 WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci --ignore-scripts --no-audit --no-fund
 COPY . .
-RUN ONNXRUNTIME_NODE_INSTALL_CUDA=skip npm ci --no-audit --no-fund \
-    && npm run build \
-    && npm run setup:vision \
+RUN npm run build \
     && npm prune --omit=dev --ignore-scripts --no-audit --no-fund \
     && npm cache clean --force
 
