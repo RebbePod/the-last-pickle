@@ -108,9 +108,8 @@ export async function sendToHomeAssistant(job, client, recordBaseline, stillQueu
   throw new Error('Home Assistant has not confirmed the item yet.');
 }
 
-export function sharedStoreItems({ items, children }, lists, archived) {
+export function sharedStoreItems({ items, children }, lists) {
   const stores = new Map(lists.map(list => [titleKey(list.name), list.id]));
-  const hidden = new Set(archived.map(list => titleKey(list.name)));
   const parents = new Map(items.map(item => [item.uid, titleKey(item.summary)]));
   const memberships = new Map(Object.entries(children).flatMap(([parent, uids]) =>
     uids.map(uid => [uid, parent])));
@@ -119,9 +118,9 @@ export function sharedStoreItems({ items, children }, lists, archived) {
   for (const item of items) {
     const parent = memberships.get(item.uid);
     const name = titleKey(item.summary);
-    if (!parent && (Object.hasOwn(children, item.uid) || stores.has(name) || hidden.has(name))) continue;
+    if (!parent && (Object.hasOwn(children, item.uid) || stores.has(name))) continue;
     const store = parents.get(parent);
-    if (!hidden.has(store)) byStore[stores.get(store) || fallback].push(item);
+    byStore[stores.get(store) || fallback].push(item);
   }
   return byStore;
 }

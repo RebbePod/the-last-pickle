@@ -800,8 +800,9 @@ $('remove-list').addEventListener('click', () => {
   $('remove-store-form').dataset.listId = list.id;
   $('remove-store-title').textContent = `Remove ${list.name}?`;
   $('remove-store-description').textContent = list.canDeleteFromKeep
-    ? 'Removing from the app keeps the section in Google Keep. Deleting from Keep permanently removes the heading and its indented items.'
+    ? 'Deleting from Keep permanently removes the heading and its indented items.'
     : 'This removes the store from the app. Add the same store name to bring it back.';
+  $('remove-store-from-app').hidden = Boolean(list.canDeleteFromKeep);
   $('delete-store-from-keep').hidden = !list.canDeleteFromKeep;
   $('remove-store-dialog').showModal();
 });

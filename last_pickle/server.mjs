@@ -127,9 +127,8 @@ const snapshotsFor = data => data.sharedEntity ? data.sharedSnapshots : data.haS
 const sharedSync = 'shared-checklist';
 const deletingStore = (data, id) => data.haQueue.some(job => job.listId === id && job.type === 'delete-store');
 
-function archiveStore(data, list, hideHeading) {
+function archiveStore(data, list) {
   data.lists = data.lists.filter(entry => entry.id !== list.id);
-  if (hideHeading && data.sharedEntity && list.keepHeading?.entity === data.sharedEntity) list.hiddenKeepHeading = true;
   data.archivedLists.push(list);
 }
 
@@ -163,25 +162,21 @@ function formatSnapshot(remoteItems, previous, listId, identity, addedUid, added
 function discoverSharedStores(data, { items, children }) {
   let changed = false;
   const names = new Set();
+  const nested = new Set(Object.values(children).flat());
   for (const { uid, summary } of items) {
     const name = typeof summary === 'string' ? summary.trim().replace(/\s+/gu, ' ') : '';
     const key = titleKey(name);
-    if (!key || names.has(key) || !Object.hasOwn(children, uid)) continue;
-    names.add(key);
     const sameHeading = list => list.keepHeading?.entity === data.sharedEntity && list.keepHeading.uid === uid;
     const sameName = list => titleKey(list.name) === key;
+    if (!key || names.has(key) || nested.has(uid)) continue;
     const active = data.lists.find(sameName) || data.lists.find(sameHeading);
+    const known = active || data.archivedLists.find(sameHeading);
+    if (!Object.hasOwn(children, uid) && !known) continue;
+    names.add(key);
     if (active) {
       if (sameHeading(active) && sameName(active)) continue;
       active.keepHeading = { entity: data.sharedEntity, uid };
       if (!sameName(active)) active.name = name;
-      changed = true;
-      continue;
-    }
-    const hidden = data.archivedLists.find(list => list.hiddenKeepHeading && sameHeading(list));
-    if (hidden) {
-      if (sameName(hidden)) continue;
-      hidden.name = name;
       changed = true;
       continue;
     }
@@ -215,7 +210,7 @@ function replaceSnapshot(data, listId, remoteItems, addedUid, addedItem) {
   if (listId === sharedSync) {
     const discovered = discoverSharedStores(data, remoteItems);
     const previous = new Map(Object.values(data.sharedSnapshots).flat().map(item => [item.uid, item]));
-    const groups = sharedStoreItems(remoteItems, data.lists, data.archivedLists);
+    const groups = sharedStoreItems(remoteItems, data.lists);
     const snapshots = Object.fromEntries(Object.entries(groups).map(([id, items]) =>
       [id, formatSnapshot(items, previous, id, [data.sharedEntity], addedUid, addedItem)]));
     for (const { id } of data.archivedLists) {
@@ -479,7 +474,7 @@ async function syncHomeAssistantList(client, listId, entity, job, forceRefresh) 
       snapshot = await readSnapshot();
       if (job) {
         const uid = job.uid || snapshotsFor(state)[job.listId]?.find(item => item.id === job.itemId)?.uid;
-        const actionable = shared ? Object.values(sharedStoreItems(snapshot, state.lists, state.archivedLists)).flat() : snapshot;
+        const actionable = shared ? Object.values(sharedStoreItems(snapshot, state.lists)).flat() : snapshot;
         const current = uid && actionable.find(item => item.uid === uid);
         if (current && (job.type === 'remove' || (current.status === 'completed') !== job.checked)) {
           if (job.type === 'remove') await client.remove(entity, uid);
@@ -494,7 +489,7 @@ async function syncHomeAssistantList(client, listId, entity, job, forceRefresh) 
     }
     await mutate(next => {
       if (job?.type === 'delete-store') {
-        archiveStore(next, next.lists.find(list => list.id === job.listId), false);
+        archiveStore(next, next.lists.find(list => list.id === job.listId));
       }
       const changed = replaceSnapshot(next, listId, snapshot, addedUid, job?.item);
       const errorChanged = next.haErrors[listId] !== refreshError;
@@ -704,17 +699,17 @@ const dataWrite = async (request, response, path) => {
       if (next.lists.filter(entry => !deletingStore(next, entry.id)).length === 1) {
         throw statusError(409, 'Keep at least one store in the app.');
       }
-      if (body.deleteFromKeep === true) {
-        if (!next.sharedEntity || list.keepHeading?.entity !== next.sharedEntity) {
-          throw statusError(409, 'This store has no heading in the shared Keep checklist.');
-        }
+      const hasKeepHeading = next.sharedEntity && list.keepHeading?.entity === next.sharedEntity;
+      if (hasKeepHeading) {
+        if (body.deleteFromKeep !== true) throw statusError(409, 'This store is synced with Google Keep. Choose Delete from Keep to remove its section.');
         next.haQueue.push({
           id: randomUUID(), type: 'delete-store', listId: list.id, entity: next.sharedEntity,
           heading: list.keepHeading.uid, name: list.name, readyAt: Date.now(),
         });
         return { queued: true };
       }
-      archiveStore(next, list, true);
+      if (body.deleteFromKeep === true) throw statusError(409, 'This store has no heading in the shared Keep checklist.');
+      archiveStore(next, list);
       return {};
     }
 

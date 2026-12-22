@@ -1,3 +1,8 @@
+# 0.1.10
+
+- Show every store section in the connected Keep checklist, including sections hidden by older versions.
+- Require explicit confirmation to delete a synced store from Keep.
+
 # 0.1.9
 
 - Refresh all connected checklists when opening the app so existing Keep store sections are discovered from a fresh snapshot.

@@ -329,7 +329,7 @@ test('shared checklist restores discovered stores, syncs both ways, and retains 
     await writeFile(file, JSON.stringify({
       revision: 0, items: [], catalog: {},
       lists: [{ id: 'groceries', name: 'Groceries' }],
-      archivedLists: [{ id: 'costco', name: 'Costco', keepHeading: { entity, uid: 'heading' } }],
+      archivedLists: [{ id: 'costco', name: 'Costco', keepHeading: { entity, uid: 'heading' }, hiddenKeepHeading: true }],
       haBindings: { groceries: entity },
     }));
     app = await startApp(file, address, secrets);
@@ -380,14 +380,13 @@ test('shared checklist restores discovered stores, syncs both ways, and retains 
     assert.equal(items.find(item => item.uid === 'new-1').status, 'completed');
     assert.equal(items.find(item => item.uid === 'loose-eggs').status, open);
 
-    await api('/api/lists', 'DELETE', { listId: costco });
+    const hiddenRequest = await fetch(app.base + '/api/lists', {
+      method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ listId: costco }),
+    });
+    assert.equal(hiddenRequest.status, 409);
     assert.deepEqual(children.heading, ['costco-milk', 'new-1']);
-    items.find(item => item.uid === 'loose-milk').summary = 'Oat milk';
-    const archived = await until(state => state.items.some(item => item.name === 'Oat milk'));
-    assert.equal(archived.lists.some(list => list.id === costco), false);
-    const restored = await api('/api/lists', 'POST', { name: 'Costco' });
-    assert.equal(restored.list.id, costco);
-    const refreshed = await until(state => state.items.some(item => item.name === 'Brown eggs'));
+    const refreshed = await api('/api/lists/refresh', 'POST', {});
+    assert.equal(refreshed.lists.some(list => list.id === costco), true);
     await api('/api/items/' + refreshed.items.find(item => item.name === 'Brown eggs').id, 'DELETE', {});
     await until(state => state.homeAssistant.pending === 0);
     assert.deepEqual(children.heading, ['costco-milk']);
