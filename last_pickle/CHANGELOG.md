@@ -1,3 +1,8 @@
+# 0.1.27
+
+- Look up logos for new stores through Wikidata. In Edit store, upload a logo, choose the default icon, or switch back to automatic lookup.
+- Add a device-specific setting to flip the app upside down.
+
 # 0.1.26
 
 - Use a muted fill and outline for active flashlight and sound buttons, with clear icons in both themes.

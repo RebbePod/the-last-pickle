@@ -438,3 +438,26 @@ dialog > form > .primary-button { width: 100%; margin-top: 13px; }
 
 
 .store-brand-logo { width: 18px; height: 18px; flex: none; object-fit: contain; background: #fff; border-radius: 4px; }
+
+#store-logo-mode, #store-logo-upload { display: block; width: 100%; }
+#store-logo-upload { padding-block: 8px; }
+#list-submit { margin-top: 12px; }
+
+:root[data-flipped] { --nav-space: calc(62px + env(safe-area-inset-top)); }
+[data-flipped] :is(.layout, .top-nav, .toast, dialog) { rotate: 180deg; }
+[data-flipped] .layout { position: fixed; inset: 0; overflow: auto; }
+[data-flipped] .top-nav {
+  inset: 0 0 auto;
+  padding: 0 max(8px, env(safe-area-inset-left)) env(safe-area-inset-top) max(8px, env(safe-area-inset-right));
+}
+[data-flipped] .toast { inset: calc(var(--nav-space) + 10px) auto auto 22px; }
+
+@media (max-width: 700px), (orientation: landscape) and (max-height: 500px) and (pointer: coarse) {
+  [data-flipped] .scanner-top {
+    inset: calc(13px + env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left)) auto max(8px, env(safe-area-inset-right));
+  }
+  [data-flipped] body[data-page="station"] .station-status { top: calc(env(safe-area-inset-bottom) + 91px); }
+  [data-flipped] .toast { inset: calc(var(--nav-space) + 10px) 12px auto; }
+  [data-flipped] body[data-page="station"] .toast { top: calc(var(--nav-space) + 103px); bottom: auto; }
+  [data-flipped] :is(#item-dialog, #store-picker-dialog) { inset: var(--entry-top, 0px) 0 auto; }
+}

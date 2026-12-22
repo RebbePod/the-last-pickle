@@ -78,6 +78,9 @@ function readSettings() {
   }
 }
 
+let flipped = false;
+try { flipped = localStorage.getItem('pantry.flipDisplay') === 'true'; } catch { /* Storage unavailable. */ }
+
 let selected = settings.destination || 'groceries';
 let state = { revision: -1, lists: [], items: [] };
 let connection = 'connecting';
@@ -254,13 +257,22 @@ const storeBrands = new Map([
   ['whole foods', 'whole-foods'], ['whole foods market', 'whole-foods'],
 ]);
 
-function storeLogo(name) {
+function storeLogo(name, id) {
+  const store = state.lists.find(list => list.id === id);
+  if (store?.logo === null) return;
   const brand = storeBrands.get(name.toLowerCase().replace(/['’]/g, '').trim().replace(/\s+/g, ' '));
-  if (!brand) return;
+  if (!store?.logo && !store?.logoFile && !brand) return;
   const logo = document.createElement('img');
   logo.className = 'store-brand-logo';
   logo.alt = '';
-  logo.src = appUrl(`store-icons/${brand}.png`);
+  const bundled = brand && appUrl(`store-icons/${brand}.png`);
+  logo.addEventListener('error', () => {
+    if (bundled && logo.src !== bundled) logo.src = bundled;
+    else logo.replaceWith(document.createRange().createContextualFragment(icon('store')));
+  });
+  logo.src = store?.logo || (store?.logoFile
+    ? `https://commons.wikimedia.org/wiki/Special:FilePath/${encodeURIComponent(store.logoFile)}?width=96`
+    : bundled);
   return logo;
 }
 
@@ -268,18 +280,15 @@ function syncStoreTriggers() {
   for (const [control, trigger] of storeTriggers) {
     const name = control.selectedOptions[0]?.label || 'Choose store';
     const label = trigger.querySelector('.store-picker-value');
-    if (label.textContent === name) continue;
+    const store = state.lists.find(list => list.id === control.value);
+    const key = JSON.stringify([control.value, name, store?.logo, store?.logoFile]);
+    if (trigger.dataset.storeKey === key) continue;
+    trigger.dataset.storeKey = key;
     label.textContent = name;
     const glyph = trigger.querySelector('.store-picker-icon');
-    const logo = storeLogo(name);
-    if (logo) {
-      logo.addEventListener('error', () => {
-        if (logo.parentNode === glyph) glyph.innerHTML = icon('store');
-      });
-      glyph.replaceChildren(logo);
-    } else {
-      glyph.innerHTML = icon('store');
-    }
+    const logo = storeLogo(name, control.value);
+    if (logo) glyph.replaceChildren(logo);
+    else glyph.innerHTML = icon('store');
   }
 }
 
@@ -294,7 +303,7 @@ function openStorePicker(trigger, options, current, choose) {
     glyph.innerHTML = icon('store');
     const label = document.createElement('span');
     label.textContent = name;
-    row.append(storeLogo(name) || glyph, label);
+    row.append(storeLogo(name, id) || glyph, label);
     row.setAttribute('aria-pressed', id === current);
     row.addEventListener('click', () => {
       choose(id);
@@ -376,7 +385,7 @@ function revealScanStore(button, animate = true) {
   const strip = scanStoreStrip;
   const store = button.getBoundingClientRect();
   const row = strip.getBoundingClientRect();
-  const delta = store.left + store.width / 2 - row.left - row.width / 2;
+  const delta = (store.left + store.width / 2 - row.left - row.width / 2) * (flipped ? -1 : 1);
   if (Math.abs(delta) <= 1) return;
   const smooth = animate && !matchMedia('(prefers-reduced-motion: reduce)').matches;
   strip.scrollTo({ left: strip.scrollLeft + delta, behavior: smooth ? 'smooth' : 'instant' });
@@ -385,7 +394,7 @@ function revealScanStore(button, animate = true) {
 function renderScanStores() {
   const strip = scanStoreStrip;
   const stores = state.lists.filter(store => !store.deleting);
-  const key = JSON.stringify(stores.map(({ id, name }) => [id, name]));
+  const key = JSON.stringify(stores.map(({ id, name, logo, logoFile }) => [id, name, logo, logoFile]));
   const current = strip.querySelector('[aria-pressed="true"]');
   if (key === scanStoreOptionsKey && current?.value === selected) return;
   if (key !== scanStoreOptionsKey) {
@@ -395,7 +404,7 @@ function renderScanStores() {
       button.type = 'button';
       button.value = id;
       button.title = name;
-      const logo = storeLogo(name);
+      const logo = storeLogo(name, id);
       const label = document.createElement('span');
       label.textContent = name;
       if (logo) button.append(logo);
@@ -783,7 +792,7 @@ scanSwipeArea.addEventListener('pointerdown', event => {
 });
 scanSwipeArea.addEventListener('pointerup', event => {
   if (scanSwipe?.id !== event.pointerId) return;
-  const x = event.clientX - scanSwipe.x;
+  const x = (event.clientX - scanSwipe.x) * (flipped ? -1 : 1);
   const y = event.clientY - scanSwipe.y;
   scanSwipe = undefined;
   if (cameraSleeping && connection === 'online' && Math.hypot(x, y) < 12) {
@@ -1153,7 +1162,7 @@ async function scanFrame() {
     }
     try {
       if (!active() || manualScan) return;
-      drawFrame(video, scanTarget, canvas, 1080);
+      drawFrame(video, scanTarget, canvas, 1080, flipped);
     } finally {
       if (restoreFocus) void setFocusMode(restoreFocus, 'continuous');
     }
@@ -1409,6 +1418,30 @@ $('quick-form').addEventListener('submit', event => {
     }
   });
 });
+const storeLogoMode = $('store-logo-mode');
+const storeLogoUpload = $('store-logo-upload');
+storeLogoMode.addEventListener('change', () => {
+  $('store-logo-file').hidden = storeLogoMode.value !== 'custom';
+});
+async function uploadedStoreLogo(file) {
+  if (file.size > 10_000_000) throw new Error('Choose a logo image under 10 MB.');
+  let image;
+  try {
+    image = await createImageBitmap(file);
+    const size = Math.min(1, 96 / Math.max(image.width, image.height));
+    const thumbnail = document.createElement('canvas');
+    thumbnail.width = Math.max(1, Math.round(image.width * size));
+    thumbnail.height = Math.max(1, Math.round(image.height * size));
+    thumbnail.getContext('2d').drawImage(image, 0, 0, thumbnail.width, thumbnail.height);
+    const logo = thumbnail.toDataURL('image/webp', 0.85);
+    if (/^data:image\/(webp|png);/.test(logo)) return logo;
+  } catch {
+    // Report unsupported or unreadable images alongside the store form.
+  } finally {
+    image?.close();
+  }
+  throw new Error('Choose a PNG, JPEG, or WebP logo image.');
+}
 $('list-form').addEventListener('submit', event => {
   event.preventDefault();
   const { picker, store } = storeFormContext;
@@ -1416,9 +1449,15 @@ $('list-form').addEventListener('submit', event => {
   void submitWith($('list-submit'), async () => {
     let data;
     try {
-      data = await request('/api/lists', store
-        ? { method: 'PATCH', body: { listId: store.id, name } }
-        : { method: 'POST', body: { name } });
+      let logo = storeLogoMode.value === 'default' ? null : store ? 'auto' : undefined;
+      if (storeLogoMode.value === 'custom') {
+        const file = storeLogoUpload.files[0];
+        if (!file && !store?.logo) throw new Error('Choose a logo image.');
+        logo = file ? await uploadedStoreLogo(file) : undefined;
+      }
+      const body = { name, logo };
+      if (store) body.listId = store.id;
+      data = await request('/api/lists', { method: store ? 'PATCH' : 'POST', body });
     } catch (error) {
       $('list-creation-status').textContent = error.message;
       return;
@@ -1426,7 +1465,7 @@ $('list-form').addEventListener('submit', event => {
     applyState(data.state);
     $('list-dialog').close();
     if (store) {
-      showToast(data.queued ? 'Store rename queued for Google Keep.' : `Renamed store to ${data.list.name}.`);
+      showToast(data.queued ? 'Store rename queued for Google Keep.' : `Saved ${data.list.name}.`);
     } else if (picker && activeStorePicker === picker) {
       picker.choose(data.list.id);
       $('store-picker-dialog').close();
@@ -1440,8 +1479,11 @@ $('list-form').addEventListener('submit', event => {
 function openStoreForm({ picker, store } = {}) {
   storeFormContext = { picker, store };
   $('list-dialog-title').textContent = store ? 'Edit store' : 'New store';
-  $('list-submit').textContent = store ? 'Save name' : 'Create store';
+  $('list-submit').textContent = store ? 'Save store' : 'Create store';
   $('list-name').value = store?.name || '';
+  storeLogoMode.value = store?.logo === null ? 'default' : store?.logo ? 'custom' : 'auto';
+  storeLogoUpload.value = '';
+  $('store-logo-file').hidden = storeLogoMode.value !== 'custom';
   $('list-creation-status').textContent = '';
   $('list-dialog').showModal();
   positionEntryDialogs();
@@ -1604,6 +1646,21 @@ for (const [id, preference] of Object.entries(preferenceControls)) {
   });
 }
 const themeControl = $('app-theme');
+const flipControl = $('flip-display');
+
+function applyDisplayOrientation() {
+  flipControl.checked = flipped;
+  document.documentElement.toggleAttribute('data-flipped', flipped);
+  steadyFrame.reset();
+  revealScanStore(scanStoreStrip.querySelector('[aria-pressed="true"]'), false);
+}
+
+flipControl.addEventListener('change', () => {
+  flipped = flipControl.checked;
+  try { localStorage.setItem('pantry.flipDisplay', String(flipped)); } catch { /* Keep the session setting. */ }
+  applyDisplayOrientation();
+});
+applyDisplayOrientation();
 $('app-version').textContent = `Version ${version}`;
 const delayControl = $('auto-add-delay');
 delayControl.value = String(settings.autoAddSeconds);

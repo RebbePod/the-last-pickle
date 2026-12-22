@@ -9,6 +9,7 @@ import { createHomeAssistant, deleteSharedHeading, isTodoEntity, renameSharedHea
 import { archiveStore, bindingFor, connectSharedChecklist, deletingStore, initializeShoppingState, replaceSnapshot, sharedSync, snapshotsFor, visibleItems } from './server/shopping-state.mjs';
 import { createStore, migrateSecrets, writeSecret } from './server/storage.mjs';
 import { readJson, readPhoto, respond, statusError } from './server/http.mjs';
+import { findStoreLogo, readStoreLogo } from './server/store-logos.mjs';
 import { createPhotoRecognizer } from './server/photo-recognition.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
@@ -75,8 +76,9 @@ const matches = (first, second) => timingSafeEqual(
 const cleanName = (value, limit) => typeof value === 'string' ? value.trim().replace(/\s+/gu, ' ').slice(0, limit) : '';
 const itemDisplayName = (name, detail) => detail ? `${name.slice(0, 119 - detail.length).trimEnd()} ${detail}` : name;
 const publicState = () => ({
-  revision: store.state.revision, lists: store.state.lists.map(({ id, name, keepHeading }) => ({
-    id, name,
+  revision: store.state.revision, lists: store.state.lists.map(({ id, name, keepHeading, logo, logoFile }) => ({
+    id, name, logo,
+    logoFile: logoFile?.name === name ? logoFile.file : undefined,
     ...(store.state.sharedEntity && keepHeading?.entity === store.state.sharedEntity ? { canDeleteFromKeep: true } : {}),
     ...(deletingStore(store.state, id) ? { deleting: true } : {}),
   })),
@@ -459,7 +461,9 @@ async function updatePreferences(request, response) {
 }
 
 const dataWrite = async (request, response, path) => {
-  const body = await readJson(request);
+  const storeWrite = path === '/api/lists' && ['POST', 'PATCH'].includes(request.method);
+  const body = await readJson(request, storeWrite ? 56_000 : undefined);
+  const logo = storeWrite ? await readStoreLogo(body.logo) : undefined;
   const result = await mutate(next => {
     if (updatingHomeAssistant) throw statusError(409, 'The Home Assistant connection is being updated. Try again shortly.');
 
@@ -470,6 +474,11 @@ const dataWrite = async (request, response, path) => {
       const existing = editing ? next.lists.find(list => list.id === body.listId) : undefined;
       if (editing && !existing) throw statusError(404, 'This store is no longer in the app.');
       if (existing && deletingStore(next, existing.id)) throw statusError(409, 'This store is being deleted.');
+      if (existing && logo !== undefined) {
+        if (logo === 'auto') delete existing.logo;
+        else existing.logo = logo;
+      }
+      if (existing?.name === name) return { list: { id: existing.id, name }, changed: logo !== undefined };
       const renames = next.haQueue.filter(job => job.type === 'rename-store');
       if (existing && renames.some(job => job.listId === existing.id)) {
         throw statusError(409, 'Wait for this store’s name to sync before changing it again.');
@@ -478,13 +487,12 @@ const dataWrite = async (request, response, path) => {
         || renames.some(job => titleKey(job.name) === titleKey(name));
       if (duplicate) throw statusError(409, 'A store with that name already exists.');
       if (existing) {
-        if (existing.name === name) return { list: { id: existing.id, name }, changed: false };
         if (next.sharedEntity && existing.keepHeading?.entity === next.sharedEntity) {
           next.haQueue.push({
             id: randomUUID(), type: 'rename-store', listId: existing.id, entity: next.sharedEntity,
             heading: existing.keepHeading.uid, name, readyAt: Date.now(),
           });
-          return { queued: true };
+          return { queued: true, list: { id: existing.id, name } };
         }
         if (next.sharedEntity && next.haQueue.some(job => job.type === 'add' && job.listId === existing.id)) {
           throw statusError(409, 'Wait for the first items in this store to sync before renaming it.');
@@ -495,6 +503,8 @@ const dataWrite = async (request, response, path) => {
 
       const archived = next.archivedLists.find(list => titleKey(list.name) === titleKey(name));
       const list = { ...archived, id: archived?.id || randomUUID(), name };
+      if (logo === 'auto') delete list.logo;
+      else if (logo !== undefined) list.logo = logo;
       delete list.hiddenKeepHeading;
       if (archived) {
         delete list.keepHeading;
@@ -613,7 +623,35 @@ const dataWrite = async (request, response, path) => {
     for (const [id] of syncTargets()) refreshAfterChange.add(id);
   }
   respond(response, 200, { ...result, state: publicState() });
+  const list = result.list && store.state.lists.find(entry => entry.id === result.list.id);
+  if (storeWrite && list && list.logo === undefined
+    && (logo === 'auto' || list.logoFile?.name !== result.list.name)) {
+    void updateStoreLogo(list.id, result.list.name);
+  }
 };
+
+const logoLookups = new Set();
+async function updateStoreLogo(id, name) {
+  const key = JSON.stringify([id, name]);
+  if (logoLookups.has(key)) return;
+  logoLookups.add(key);
+  try {
+    const file = await findStoreLogo(name);
+    if (!file) return;
+    await mutate(next => {
+      const list = next.lists.find(entry => entry.id === id);
+      const rename = next.haQueue.find(job => job.listId === id && job.type === 'rename-store');
+      if (!list || (rename?.name ?? list.name) !== name || list.logo !== undefined || list.logoFile?.file === file
+        && list.logoFile.name === name) return { changed: false };
+      list.logoFile = { name, file };
+      return {};
+    });
+  } catch {
+    // Offline lookup leaves the built-in or default icon available.
+  } finally {
+    logoLookups.delete(key);
+  }
+}
 
 const mime = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',

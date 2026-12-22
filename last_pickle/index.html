@@ -141,6 +141,16 @@
       <div class="dialog-heading"><h2 id="list-dialog-title">New store</h2><button type="button" data-close aria-label="Close" data-icon="x"></button></div>
       <label class="field-label" for="list-name">Name</label>
       <input id="list-name" placeholder="e.g. Farmers market" autocomplete="off" maxlength="50" autofocus required>
+      <label class="field-label" for="store-logo-mode">Store icon</label>
+      <select id="store-logo-mode">
+        <option value="auto">Find logo automatically</option>
+        <option value="custom">Upload an image</option>
+        <option value="default">Default storefront icon</option>
+      </select>
+      <label class="field-label" id="store-logo-file" hidden>
+        Logo image
+        <input type="file" id="store-logo-upload" accept="image/png,image/jpeg,image/webp">
+      </label>
       <button class="primary-button" type="submit" id="list-submit">Create store</button>
       <p class="field-hint" id="list-creation-status" role="status"></p>
     </form>
@@ -267,6 +277,10 @@
               <option value="dark">Dark</option>
             </select>
           </div>
+          <label class="check-setting" for="flip-display">
+            <span>Flip display upside down</span>
+            <input type="checkbox" id="flip-display">
+          </label>
         </section>
       </section>
     </div>

@@ -79,20 +79,23 @@ export function jpegFrame(canvas, limit = 1000) {
   return new Promise(resolve => image.toBlob(resolve, 'image/jpeg', 0.85));
 }
 
-export function drawFrame(video, target, canvas, limit) {
+export function drawFrame(video, target, canvas, limit, flipped = false) {
   const videoBox = video.getBoundingClientRect();
   const targetBox = target.getBoundingClientRect();
   const scale = Math.max(videoBox.width / video.videoWidth, videoBox.height / video.videoHeight);
   const offsetX = (video.videoWidth * scale - videoBox.width) / 2;
   const offsetY = (video.videoHeight * scale - videoBox.height) / 2;
-  const x = (targetBox.left - videoBox.left + offsetX) / scale;
-  const y = (targetBox.top - videoBox.top + offsetY) / scale;
+  const x = ((flipped ? videoBox.right - targetBox.right : targetBox.left - videoBox.left) + offsetX) / scale;
+  const y = ((flipped ? videoBox.bottom - targetBox.bottom : targetBox.top - videoBox.top) + offsetY) / scale;
   const width = targetBox.width / scale;
   const height = targetBox.height / scale;
   const downscale = Math.min(1, limit / Math.max(width, height));
   canvas.width = Math.max(1, Math.round(width * downscale));
   canvas.height = Math.max(1, Math.round(height * downscale));
-  canvas.getContext('2d', { willReadFrequently: true }).drawImage(video, x, y, width, height, 0, 0, canvas.width, canvas.height);
+  const context = canvas.getContext('2d', { willReadFrequently: true });
+  if (flipped) context.setTransform(-1, 0, 0, -1, canvas.width, canvas.height);
+  context.drawImage(video, x, y, width, height, 0, 0, canvas.width, canvas.height);
+  context.resetTransform();
   return canvas;
 }
 
