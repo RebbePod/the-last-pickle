@@ -1,13 +1,13 @@
 import '@fontsource-variable/bricolage-grotesque';
 import '@fontsource-variable/inter';
 import './style.css';
-import { drawFrame, drawPhoto, jpegFrame, readBarcode, readLabel, spokenName } from './capture.js';
-import { brandWords, combineScan, defaultRoutes, parseRoutes, resolveScan, storeWebsite } from './scan-rules.js';
+import { drawFrame, jpegFrame, readBarcode, readLabel, spokenName } from './capture.js';
+import { combineScan, resolveScan } from './scan-rules.js';
 import { appUrl } from './paths.js';
 import { version } from '../package.json';
 import { createSteadyFrameDetector, sampleFrame } from './steady-frame.js';
 
-const icons = import.meta.glob('/node_modules/lucide-static/icons/{barcode,camera,check,chevron-down,external-link,flashlight,image,image-up,keyboard,list-checks,mic,plus,refresh-cw,scan-line,scan-text,settings-2,shopping-basket,store,trash-2,video-off,volume-2,volume-x,x}.svg', {
+const icons = import.meta.glob('/node_modules/lucide-static/icons/{barcode,camera,check,chevron-down,external-link,flashlight,image,keyboard,list-checks,mic,pencil,plus,refresh-cw,scan-line,scan-text,settings-2,shopping-basket,store,trash-2,video-off,volume-2,volume-x,x}.svg', {
   eager: true, query: '?raw', import: 'default',
 });
 const icon = name => icons[`/node_modules/lucide-static/icons/${name}.svg`] || '';
@@ -18,7 +18,6 @@ document.querySelectorAll('[data-icon]').forEach(element => {
 const $ = id => document.getElementById(id);
 
 const destinations = $('destination');
-const scanDestinations = $('scan-destination');
 const settingsDestinations = $('settings-destination');
 const video = $('camera');
 const flashlightButton = $('flashlight');
@@ -37,15 +36,17 @@ const sources = {
   'home-assistant': { icon: 'list-checks', name: 'Home Assistant' },
 };
 
-const defaultHint = 'Aim at a barcode';
 const query = new URLSearchParams(location.search);
 const embedded = query.get('embed') === '1';
 
 function readSettings() {
-  const defaults = { ding: true, speak: false, voice: false, awake: true, flashlight: false, autoCamera: true, theme: 'system', liveItems: true, autoAddDelay: 10 };
+  const defaults = { ding: true, speak: false, voice: false, awake: true, flashlight: false, autoCamera: true, theme: 'system', barcodeOnly: false, autoAddDelay: 10 };
   try {
     const current = localStorage.getItem('pantry.preferences');
-    if (current) return { ...defaults, ...JSON.parse(current) };
+    if (current) {
+      const { liveItems, ...preferences } = JSON.parse(current);
+      return { ...defaults, barcodeOnly: liveItems === false, ...preferences };
+    }
     const old = JSON.parse(localStorage.getItem('pantry.settings') || '{}');
     const migrated = { ...defaults, destination: old.destination, awake: old.awake ?? true };
     localStorage.setItem('pantry.preferences', JSON.stringify(migrated));
@@ -58,10 +59,11 @@ function readSettings() {
 
 let settings = readSettings();
 let selected = settings.destination || 'groceries';
-let state = { revision: -1, lists: [], items: [], routes: defaultRoutes };
+let state = { revision: -1, lists: [], items: [] };
 let connection = 'connecting';
 let listRenderKey = '';
 let destinationOptionsKey = '';
+let scanStoreOptionsKey = '';
 let haStoresRenderKey = '';
 let purchasedExpanded;
 let itemDraft;
@@ -129,7 +131,7 @@ function createDetailPicker(prefix) {
 
 const quickDetails = createDetailPicker('quick');
 let entryDetail = '';
-let creatingEntryStore = false;
+let storeFormContext;
 
 function openEntryPicker(type) {
   $('item-detail-options').hidden = type !== 'detail';
@@ -173,7 +175,13 @@ function openStorePicker(trigger, options, current, choose) {
   $('store-picker-options').replaceChildren(...options.map(({ id, name }) => {
     const row = document.createElement('button');
     row.type = 'button';
-    row.textContent = name;
+    const glyph = document.createElement('span');
+    glyph.className = 'store-picker-icon';
+    glyph.setAttribute('aria-hidden', 'true');
+    glyph.innerHTML = icon('store');
+    const label = document.createElement('span');
+    label.textContent = name;
+    row.append(glyph, label);
     row.setAttribute('aria-pressed', id === current);
     row.addEventListener('click', () => {
       choose(id);
@@ -189,17 +197,13 @@ function openStorePicker(trigger, options, current, choose) {
 function renderEntryStores() {
   if (!itemDraft) return;
   const stores = state.lists.filter(list => !list.deleting);
-  const route = itemDraft.route;
-  if (route && !stores.some(list => brandWords(list.name) === brandWords(route.store))) {
-    stores.unshift({ id: 'brand-route', name: route.store });
-  }
   const choice = stores.find(store => store.id === itemDraft.destination);
   $('item-store-value').textContent = choice?.name || 'Choose store';
   return stores;
 }
 
 for (const [id, label] of [
-  ['scan-destination', 'Add scans to store'], ['destination', 'Shopping list destination'],
+  ['destination', 'Shopping list destination'],
   ['settings-destination', 'Store to manage'], ['home-assistant-store', 'Connected store'],
 ]) {
   const control = $(id);
@@ -210,7 +214,7 @@ for (const [id, label] of [
   trigger.setAttribute('aria-controls', 'store-picker-dialog');
   trigger.setAttribute('aria-haspopup', 'dialog');
   trigger.setAttribute('aria-label', label);
-  trigger.innerHTML = '<span class="store-picker-value">Choose store</span><span aria-hidden="true">' + icon('chevron-down') + '</span>';
+  trigger.innerHTML = '<span class="store-picker-icon" aria-hidden="true">' + icon('store') + '</span><span class="store-picker-value">Choose store</span><span aria-hidden="true">' + icon('chevron-down') + '</span>';
   storeTriggers.set(control, trigger);
   control.hidden = true;
   control.after(trigger);
@@ -230,7 +234,40 @@ $('store-picker-dialog').addEventListener('close', () => {
   activeStorePicker?.trigger.setAttribute('aria-expanded', 'false');
   activeStorePicker = undefined;
 });
-$('picker-new-store').addEventListener('click', () => openNewStore(true));
+$('picker-new-store').addEventListener('click', () => openStoreForm({ picker: activeStorePicker }));
+$('scan-store-menu').addEventListener('click', event => {
+  openStorePicker(event.currentTarget, state.lists.filter(store => !store.deleting), selected, selectList);
+});
+
+function revealScanStore(button) {
+  if (!button?.offsetWidth) return;
+  const strip = $('scan-stores');
+  const store = button.getBoundingClientRect();
+  const row = strip.getBoundingClientRect();
+  strip.scrollBy({ left: store.left + store.width / 2 - row.left - row.width / 2 });
+}
+
+function renderScanStores() {
+  const strip = $('scan-stores');
+  const stores = state.lists.filter(store => !store.deleting);
+  const key = JSON.stringify(stores.map(({ id, name }) => [id, name]));
+  const current = strip.querySelector('[aria-pressed="true"]');
+  if (key === scanStoreOptionsKey && current?.value === selected) return;
+  if (key !== scanStoreOptionsKey) {
+    scanStoreOptionsKey = key;
+    strip.replaceChildren(...stores.map(({ id, name }) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.value = id;
+      button.textContent = name;
+      button.title = name;
+      button.addEventListener('click', () => selectList(id));
+      return button;
+    }));
+  }
+  for (const button of strip.children) button.setAttribute('aria-pressed', button.value === selected);
+  revealScanStore(strip.querySelector('[aria-pressed="true"]'));
+}
 
 function prepareChime() {
   if (!settings.ding) return;
@@ -278,7 +315,9 @@ function closeToast() {
 
 function hint(message, resetAfter = 0) {
   clearTimeout(feedbackTimer);
-  $('scan-hint').textContent = message ?? (stream ? defaultHint : '');
+  $('scan-hint').textContent = message ?? (stream
+    ? settings.barcodeOnly ? 'Barcode only · Aim at a barcode' : 'Aim at a barcode or hold an item steady'
+    : '');
   if (resetAfter) feedbackTimer = setTimeout(() => hint(), resetAfter);
 }
 
@@ -330,9 +369,11 @@ let openedConnectedLists = false;
 
 function applyState(next) {
   if (next.revision < state.revision) return;
-  state = { ...next, routes: next.routes || defaultRoutes };
+  state = next;
   if (!state.lists.some(list => list.id === selected)) {
     selected = state.lists[0]?.id;
+    heldCode = undefined;
+    steadyFrame.reset();
     purchasedExpanded = undefined;
   }
   $('sample-note').hidden = !state.demo || embedded;
@@ -367,7 +408,7 @@ function renderLists() {
   const pending = active.filter(item => !item.checked);
   const purchased = active.filter(item => item.checked);
   const showPurchased = purchasedExpanded ?? Boolean(state.homeAssistant?.sharedEntity || state.homeAssistant?.bindings?.[selected]);
-  const key = JSON.stringify([state.lists, state.routes, selected, active, showPurchased]);
+  const key = JSON.stringify([state.lists, selected, active, showPurchased]);
   if (key === listRenderKey) return;
   listRenderKey = key;
   const lastFocus = document.activeElement?.dataset?.focusItem;
@@ -375,7 +416,7 @@ function renderLists() {
   if (optionsKey !== destinationOptionsKey) {
     destinationOptionsKey = optionsKey;
     const managedStore = settingsDestinations.value;
-    for (const control of [destinations, scanDestinations, settingsDestinations]) {
+    for (const control of [destinations, settingsDestinations]) {
       const requested = control === settingsDestinations && state.lists.some(list => list.id === managedStore)
         ? managedStore : selected;
       control.replaceChildren(...state.lists.map(list => new Option(list.name, list.id, false, list.id === requested)));
@@ -383,9 +424,7 @@ function renderLists() {
     }
   }
   renderStoreActions();
-  const website = storeWebsite(activeList?.website || state.routes.find(rule => brandWords(rule.store) === brandWords(activeList?.name))?.website);
-  $('store-website').hidden = !website;
-  if (website) $('store-website').href = website;
+  renderScanStores();
   destinations.disabled = !selected;
   syncStoreTriggers();
   for (const control of [$('quick-name'), $('quick-add')]) control.disabled = !selected || Boolean(activeList?.deleting);
@@ -412,6 +451,7 @@ function renderLists() {
 
 function renderStoreActions() {
   const store = state.lists.find(list => list.id === settingsDestinations.value);
+  $('edit-list').disabled = !store || Boolean(store.deleting);
   $('remove-list').hidden = !store || state.lists.length < 2;
   $('remove-list').disabled = Boolean(store?.deleting);
 }
@@ -486,9 +526,9 @@ async function removeItem(id, message, restore) {
 }
 
 
-async function addItem(name, source, { code, brand, detail, routeBrand, listId = selected, playChime = true } = {}) {
+async function addItem(name, source, { code, brand, detail, listId = selected, playChime = true } = {}) {
   if (!name.trim()) throw new Error('Enter an item name.');
-  const data = await request('/api/items', { method: 'POST', body: { name, detail, listId, source, code, brand, routeBrand } });
+  const data = await request('/api/items', { method: 'POST', body: { name, detail, listId, source, code, brand } });
   applyState(data.state);
   const list = state.lists.find(entry => entry.id === data.item.listId);
   if (data.duplicate) {
@@ -505,6 +545,10 @@ async function addItem(name, source, { code, brand, detail, routeBrand, listId =
 }
 
 function selectList(id) {
+  if (id !== selected) {
+    heldCode = undefined;
+    steadyFrame.reset();
+  }
   selected = id;
   settings.destination = id;
   saveSettings();
@@ -512,35 +556,57 @@ function selectList(id) {
   renderLists();
 }
 
+const scanSwipeArea = $('scan-swipe-area');
+let scanSwipe;
+scanSwipeArea.addEventListener('pointerdown', event => {
+  if (!event.isPrimary || event.button !== 0) return;
+  scanSwipe = { id: event.pointerId, x: event.clientX, y: event.clientY };
+  scanSwipeArea.setPointerCapture(event.pointerId);
+});
+scanSwipeArea.addEventListener('pointerup', event => {
+  if (scanSwipe?.id !== event.pointerId) return;
+  const x = event.clientX - scanSwipe.x;
+  const y = event.clientY - scanSwipe.y;
+  scanSwipe = undefined;
+  if (Math.abs(x) < 48 || Math.abs(x) <= Math.abs(y) * 1.4) return;
+  const strip = $('scan-stores');
+  const current = strip.querySelector('[aria-pressed="true"]');
+  const next = current
+    ? (x < 0 ? current.nextElementSibling : current.previousElementSibling)
+    : (x < 0 ? strip.firstElementChild : strip.lastElementChild);
+  if (next) selectList(next.value);
+});
+scanSwipeArea.addEventListener('lostpointercapture', event => {
+  if (scanSwipe?.id === event.pointerId) scanSwipe = undefined;
+});
+
 function layoutCountdownRing() {
-  const submit = $('item-submit');
   const ring = $('auto-add-ring');
-  const w = submit.offsetWidth + 8;
-  const h = submit.offsetHeight + 8;
-  if (w <= 8 || h <= 8) return;
+  const { width: w, height: h } = ring.getBoundingClientRect();
+  if (!w || !h) return;
   const p = 1;
   const x0 = p, y0 = p, x1 = w - p, y1 = h - p;
   const r = Math.min(11, (x1 - x0) / 2, (y1 - y0) / 2);
   const d = `M ${w / 2} ${y0} H ${x1 - r} A ${r} ${r} 0 0 1 ${x1} ${y0 + r} V ${y1 - r} A ${r} ${r} 0 0 1 ${x1 - r} ${y1} H ${x0 + r} A ${r} ${r} 0 0 1 ${x0} ${y1 - r} V ${y0 + r} A ${r} ${r} 0 0 1 ${x0 + r} ${y0} Z`;
-  ring.setAttribute('viewBox', `0 0 ${w} ${h}`);
   for (const path of ring.querySelectorAll('path')) path.setAttribute('d', d);
 }
 
-function positionEntryDialog() {
-  const dialog = $('item-dialog');
+function positionEntryDialogs() {
   const viewport = window.visualViewport;
-  if (!dialog.open || !viewport) return;
-  const offset = Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop);
-  dialog.style.setProperty('--keyboard-offset', `${offset}px`);
-  dialog.style.setProperty('--entry-height', `${viewport.height}px`);
-  if (autoAddFrame !== undefined) layoutCountdownRing();
+  if (!viewport) return;
+  const top = Math.max(0, viewport.offsetTop);
+  const bottom = Math.max(0, window.innerHeight - viewport.height - top);
+  for (const dialog of document.querySelectorAll('#item-dialog[open], #list-dialog[open]')) {
+    dialog.style.setProperty('--entry-top', `${top}px`);
+    dialog.style.setProperty('--keyboard-offset', `${bottom}px`);
+    dialog.style.setProperty('--entry-height', `${viewport.height}px`);
+  }
 }
 
 function cancelAutoAdd() {
   cancelAnimationFrame(autoAddFrame);
   autoAddFrame = undefined;
   $('auto-add-countdown').hidden = true;
-  $('auto-add-ring').hidden = true;
   $('item-submit').removeAttribute('aria-describedby');
   $('item-submit').removeAttribute('data-counting');
 }
@@ -558,10 +624,10 @@ function startAutoAdd() {
   const indicator = $('auto-add-countdown');
   const form = $('item-form');
   const submit = $('item-submit');
-  layoutCountdownRing();
+  const progress = $('auto-add-ring').querySelector('.ring-progress');
   indicator.hidden = false;
-  $('auto-add-ring').hidden = false;
   submit.dataset.counting = '';
+  layoutCountdownRing();
   submit.setAttribute('aria-describedby', 'auto-add-help');
   function tick(now) {
     if (!$('item-dialog').open || document.hidden || submit.disabled) {
@@ -570,7 +636,7 @@ function startAutoAdd() {
     }
     const remaining = Math.max(0, end - now);
     indicator.textContent = Math.ceil(remaining / 1000);
-    submit.style.setProperty('--remaining', remaining / duration);
+    progress.setAttribute('stroke-dashoffset', 1 - remaining / duration);
     if (remaining > 0) autoAddFrame = requestAnimationFrame(tick);
     else {
       cancelAutoAdd();
@@ -580,23 +646,18 @@ function startAutoAdd() {
   tick(performance.now());
 }
 
-function openItem({ source = 'manual', name = '', code, brand, route, description, suggestions = [], listId = selected, jpeg, live = false, editing } = {}) {
-  if (route && state.archivedStores?.some(name => brandWords(name) === brandWords(route.store))) route = undefined;
-  if (!listId && !route) {
+function openItem({ source = 'manual', name = '', code, brand, description, suggestions = [], listId = selected, jpeg, live = false, editing } = {}) {
+  if (!listId) {
     showToast('Wait for your shopping list to load.', { error: true });
     return;
   }
-  const routedList = route && state.lists.find(list => brandWords(list.name) === brandWords(route.store));
-  itemDraft = { source, code, brand, route, listId, editing,
-    destination: route ? routedList?.id || 'brand-route' : listId, playChime: !name && !suggestions.length };
+  itemDraft = { source, code, brand, editing, destination: listId, playChime: !name && !suggestions.length };
   renderEntryStores();
   $('item-title').textContent = editing ? 'Edit item' : source === 'voice' ? 'Confirm item' : jpeg || code ? 'Add scan' : 'Add item';
   $('item-submit-label').textContent = editing ? 'Save changes' : 'Add item';
   $('item-store-field').hidden = Boolean(editing);
   $('item-description').textContent = description || '';
   $('item-description').hidden = !description;
-  $('item-route').hidden = !route;
-  $('item-route').textContent = route ? `${route.brand} → ${route.store}` : '';
   $('reject-scan').textContent = jpeg || code ? 'Reject' : 'Cancel';
   const photo = $('item-photo');
   photo.hidden = !jpeg;
@@ -604,7 +665,7 @@ function openItem({ source = 'manual', name = '', code, brand, route, descriptio
   const input = $('item-name');
   $('auto-add-status').textContent = '';
   const autoAdd = Boolean((jpeg || source === 'voice') && name && settings.autoAddDelay > 0);
-  const focusSubmit = live || (autoAdd && source !== 'voice');
+  const focusSubmit = (live && suggestions.length > 0) || (autoAdd && source !== 'voice');
   const initialFocus = focusSubmit ? $('item-submit') : input;
   input.autofocus = !focusSubmit;
   $('item-submit').autofocus = focusSubmit;
@@ -631,7 +692,7 @@ function openItem({ source = 'manual', name = '', code, brand, route, descriptio
   }));
   $('item-dialog').showModal();
   initialFocus.focus({ preventScroll: true });
-  positionEntryDialog();
+  positionEntryDialogs();
   if (autoAdd && !document.hidden) startAutoAdd();
 }
 
@@ -656,6 +717,7 @@ function syncPage() {
     stopVoice();
   } else {
     if (previous === 'lists') autoCameraAttempted = false;
+    revealScanStore($('scan-stores').querySelector('[aria-pressed="true"]'));
     maybeStartCamera();
   }
 }
@@ -664,7 +726,6 @@ function syncPage() {
 function updateScanner() {
   scanner.dataset.listening = Boolean(recognition);
   scanner.classList.toggle('has-camera', Boolean(stream));
-  $('stop-camera').hidden = !stream;
   flashlightButton.hidden = !flashlightTrack;
   flashlightButton.disabled = starting || changingFlashlight;
   flashlightButton.setAttribute('aria-pressed', flashlightOn);
@@ -681,9 +742,17 @@ function updateScanner() {
   $('voice-mode').disabled = working;
   $('voice-mode').setAttribute('aria-pressed', Boolean(recognition));
   const action = $('camera-action');
-  action.disabled = starting || working;
-  $('upload-button').disabled = working;
-  $('camera-action-label').textContent = working ? 'Scanning…' : starting ? 'Starting…' : stream ? 'Scan item' : 'Start camera';
+  action.disabled = starting;
+  const cameraIcon = stream ? 'video-off' : 'camera';
+  const cameraGlyph = action.querySelector('[data-icon]');
+  if (cameraGlyph.dataset.icon !== cameraIcon) {
+    cameraGlyph.dataset.icon = cameraIcon;
+    cameraGlyph.innerHTML = icon(cameraIcon);
+    cameraGlyph.querySelector('svg')?.setAttribute('aria-hidden', 'true');
+  }
+  $('camera-action-label').textContent = starting ? 'Starting…' : stream ? 'Stop camera' : 'Start camera';
+  $('barcode-mode').disabled = working;
+  $('barcode-mode').setAttribute('aria-pressed', settings.barcodeOnly);
 }
 
 async function setFlashlight(enabled) {
@@ -730,7 +799,7 @@ async function startCamera() {
   if (stream || starting) return;
   autoCameraAttempted = true;
   if (!navigator.mediaDevices?.getUserMedia) {
-    hint('Camera access needs a secure browser. You can still use a photo.');
+    hint('Camera access needs a secure browser. You can still type an item.');
     showToast('Open The Last Pickle over HTTPS to use the camera.', { error: true });
     return;
   }
@@ -750,7 +819,7 @@ async function startCamera() {
     media.getVideoTracks().forEach(track => track.addEventListener('ended', () => {
       if (stream === media) {
         stopCamera();
-        hint('Camera disconnected. Start it again or use a photo.');
+        hint('Camera disconnected. Start it again or type an item.');
       }
     }));
     video.srcObject = media;
@@ -772,8 +841,8 @@ async function startCamera() {
     if (requestId !== cameraRequest) return;
     stopCamera();
     hint(error.name === 'NotAllowedError'
-      ? 'Allow camera access in your browser or use a photo.'
-      : 'Camera unavailable. Try a photo or type an item.');
+      ? 'Allow camera access in your browser or type an item.'
+      : 'Camera unavailable. You can still type an item.');
   } finally {
     if (requestId === cameraRequest) {
       starting = false;
@@ -813,39 +882,35 @@ function scheduleScan() {
 async function scanFrame() {
   const activeStream = stream;
   if (!activeStream) return;
+  const listId = selected;
+  const active = () => stream === activeStream && selected === listId && !recognition && !document.hidden
+    && connection === 'online' && !document.querySelector('dialog[open]');
   try {
-    if (video.readyState < 2 || working || recognition || !selected || connection !== 'online'
-      || document.hidden || document.querySelector('dialog[open]')) {
+    if (video.readyState < 2 || working || !listId || state.lists.find(list => list.id === listId)?.deleting || !active()) {
       steadyFrame.pause();
       return;
     }
-    drawFrame(video, scanTarget, canvas, 720);
-    const code = await readBarcode(canvas);
-    if (stream !== activeStream || working || recognition || document.querySelector('dialog[open]')) return;
-    if (!code) {
-      if (performance.now() - lastSeen > 1400) heldCode = undefined;
-      if (settings.liveItems && !heldCode && steadyFrame.observe(sampleFrame(canvas, frameSample), performance.now())) {
-        const image = drawFrame(video, scanTarget, document.createElement('canvas'), 1500);
-        await runCapture(() => scanItem(image, selected, {
-          live: true,
-          active: () => stream === activeStream && !document.hidden && settings.liveItems,
-        }));
+    drawFrame(video, scanTarget, canvas, 1080);
+    const code = await readBarcode(canvas, true);
+    if (!active()) return;
+    const now = performance.now();
+    if (code) {
+      lastSeen = now;
+      if (code === heldCode) return;
+      heldCode = code;
+      steadyFrame.hold(sampleFrame(canvas, frameSample));
+      await runCapture(() => scanItem(canvas, listId, { code, active }));
+      if (active()) lastSeen = performance.now();
+    } else {
+      if (now - lastSeen > 1400) heldCode = undefined;
+      if (!settings.barcodeOnly && !heldCode && steadyFrame.observe(sampleFrame(canvas, frameSample), now)) {
+        await runCapture(() => scanItem(canvas, listId, { active }));
       }
-      return;
     }
-    steadyFrame.pause();
-    lastSeen = performance.now();
-    if (code === heldCode) return;
-    heldCode = code;
-    steadyFrame.hold(sampleFrame(canvas, frameSample));
-    const image = drawFrame(video, scanTarget, document.createElement('canvas'), 1500);
-    const listId = selected;
-    await runCapture(() => scanItem(image, listId, { code, active: () => stream === activeStream }));
-    lastSeen = performance.now();
   } catch (error) {
     if (stream === activeStream) {
       stopCamera();
-      hint('Barcode scanning paused. Restart the camera or use a photo.');
+      hint('Scanning paused. Restart the camera or type an item.');
       showToast(error.message, { error: true });
     }
   } finally {
@@ -880,42 +945,41 @@ async function imageEvidence(jpeg, useGemini = false) {
   return result;
 }
 
-async function scanItem(image, listId, { code, live = false, active = () => document.body.dataset.page === 'station' } = {}) {
-  hint('Checking for a barcode…');
-  code ??= await readBarcode(image, true).catch(() => null);
-  let product;
-  if (code) {
-    hint('Looking up the barcode…');
-    product = await findProduct(code).catch(() => null);
-    if (product?.name) {
-      if (!active() || document.querySelector('dialog[open]')) return;
-      const { route, brand } = combineScan({ product, routes: state.routes });
-      await addItem(product.name, 'barcode', { code, listId, routeBrand: route?.brand, brand });
-      return;
-    }
+async function scanItem(image, listId, { code, active }) {
+  hint(code ? 'Looking up the barcode…' : 'Checking the label and appearance…');
+  const product = code ? await findProduct(code).catch(() => null) : undefined;
+  if (!active()) return;
+  const jpeg = await jpegFrame(image);
+  if (!active()) return;
+  if (!jpeg) throw new Error('Could not prepare this image.');
+  if (product?.name || settings.barcodeOnly) {
+    const result = combineScan({ product });
+    const description = product?.name ? '' : 'Barcode not found. Enter the item name.';
+    hint();
+    if (product?.name) ding();
+    openItem({ ...result, source: 'barcode', description, code, listId, jpeg, live: true });
+    return;
   }
 
   hint('Checking the label and appearance…');
-  const jpeg = await jpegFrame(image);
-  if (!jpeg) throw new Error('Could not prepare this image.');
   const [textResult, imageResult] = await Promise.allSettled([readLabel(image), imageEvidence(jpeg)]);
-  if (!active() || document.querySelector('dialog[open]')) return;
+  if (!active()) return;
   const ocr = textResult.status === 'fulfilled' ? textResult.value : null;
   const photo = imageResult.status === 'fulfilled' ? imageResult.value : null;
   const mayUseGemini = ['connected', 'managed'].includes(state.gemini)
-    && (!live || performance.now() - lastLiveGemini >= liveGeminiInterval);
-  const result = await resolveScan({ product, ocr, photo, routes: state.routes }, mayUseGemini ? async () => {
-    if (live) lastLiveGemini = performance.now();
+    && performance.now() - lastLiveGemini >= liveGeminiInterval;
+  const result = await resolveScan({ product, ocr, photo }, mayUseGemini ? async () => {
+    lastLiveGemini = performance.now();
     hint('Checking with Gemini…');
     return imageEvidence(jpeg, true).catch(() => null);
   } : undefined);
-  if (!active() || document.querySelector('dialog[open]')) return;
+  if (!active()) return;
   const found = result.name || result.suggestions.length;
   const description = found ? '' : code ? 'Barcode not found' : 'No match';
   hint();
-  if (live && !found) return;
+  if (!code && !found) return;
   if (found) ding();
-  openItem({ ...result, description, code, listId, jpeg, live });
+  openItem({ ...result, description, code, listId, jpeg, live: true });
 }
 
 async function runCapture(capture) {
@@ -930,7 +994,6 @@ async function runCapture(capture) {
   } finally {
     working = false;
     updateScanner();
-    scheduleScan();
   }
 }
 
@@ -1031,8 +1094,7 @@ $('item-form').addEventListener('submit', event => {
     await addItem(name, draft.source, {
       ...draft,
       detail,
-      listId: choice === 'brand-route' ? draft.listId : choice,
-      routeBrand: choice === 'brand-route' ? draft.route.brand : undefined,
+      listId: choice,
     });
     $('item-dialog').close();
   });
@@ -1069,34 +1131,46 @@ $('quick-form').addEventListener('submit', event => {
 });
 $('list-form').addEventListener('submit', event => {
   event.preventDefault();
-  const picker = creatingEntryStore ? activeStorePicker : undefined;
+  const { picker, store } = storeFormContext;
+  const name = $('list-name').value;
   void submitWith($('list-submit'), async () => {
     let data;
     try {
-      data = await request('/api/lists', { method: 'POST', body: { name: $('list-name').value, website: $('list-website').value } });
+      data = await request('/api/lists', store
+        ? { method: 'PATCH', body: { listId: store.id, name } }
+        : { method: 'POST', body: { name } });
     } catch (error) {
       $('list-creation-status').textContent = error.message;
       return;
     }
     applyState(data.state);
     $('list-dialog').close();
-    if (picker && activeStorePicker === picker) {
+    if (store) {
+      showToast(data.queued ? 'Store rename queued for Google Keep.' : `Renamed store to ${data.list.name}.`);
+    } else if (picker && activeStorePicker === picker) {
       picker.choose(data.list.id);
       $('store-picker-dialog').close();
     } else if (!picker) {
+      settingsDestinations.value = data.list.id;
       selectList(data.list.id);
       showToast(`${data.restored ? 'Restored' : 'Created'} ${data.list.name}.`);
     }
   });
 });
-function openNewStore(fromEntry = false) {
-  creatingEntryStore = fromEntry;
-  $('list-name').value = '';
-  $('list-website').value = '';
+function openStoreForm({ picker, store } = {}) {
+  storeFormContext = { picker, store };
+  $('list-dialog-title').textContent = store ? 'Edit store' : 'New store';
+  $('list-submit').textContent = store ? 'Save name' : 'Create store';
+  $('list-name').value = store?.name || '';
   $('list-creation-status').textContent = '';
   $('list-dialog').showModal();
+  positionEntryDialogs();
 }
-$('new-list').addEventListener('click', () => openNewStore());
+$('new-list').addEventListener('click', () => openStoreForm());
+$('edit-list').addEventListener('click', () => {
+  const store = state.lists.find(list => list.id === settingsDestinations.value);
+  if (store && !store.deleting) openStoreForm({ store });
+});
 async function refreshConnectedLists(initial = false) {
   const button = $('refresh-lists');
   if (button.getAttribute('aria-busy') === 'true') return;
@@ -1150,56 +1224,33 @@ $('item-name').addEventListener('input', updateSuggestionSelection);
 $('voice-mode').addEventListener('click', toggleVoice);
 $('toggle-chime').addEventListener('click', () => setConfirmationChime(!settings.ding));
 flashlightButton.addEventListener('click', () => void setFlashlight(!flashlightOn));
-$('stop-camera').addEventListener('click', () => {
-  stopCamera();
-  hint();
-});
 $('camera-action').addEventListener('click', () => {
   stopVoice();
   if (!stream) return void startCamera();
-  if (video.readyState >= 2) {
-    const activeStream = stream;
-    const image = drawFrame(video, scanTarget, document.createElement('canvas'), 1500);
-    steadyFrame.hold(sampleFrame(image, frameSample));
-    const listId = selected;
-    void runCapture(() => scanItem(image, listId, { active: () => stream === activeStream }));
-  }
+  stopCamera();
+  hint();
 });
-$('upload-button').addEventListener('click', () => {
-  if (!working) $('photo-input').click();
-});
-$('photo-input').addEventListener('change', event => {
-  const file = event.target.files[0];
-  event.target.value = '';
-  if (!file) return;
-  if (file.size > 25 * 1024 * 1024) {
-    showToast('Use a photo smaller than 25 MB.', { error: true });
-    return;
-  }
-  const listId = selected;
-  void runCapture(async () => {
-    hint('Opening the photo…');
-    let image;
-    try { image = await drawPhoto(file); }
-    catch { throw new Error('This image could not open. Try a JPEG or PNG photo.'); }
-    await scanItem(image, listId);
-  });
+$('barcode-mode').addEventListener('click', () => {
+  settings.barcodeOnly = !settings.barcodeOnly;
+  steadyFrame.reset();
+  saveSettings();
+  updateScanner();
+  hint();
 });
 $('item-dialog').addEventListener('close', () => {
   cancelAutoAdd();
   itemDraft = undefined;
+  $('item-dialog').style.removeProperty('--entry-top');
   $('item-dialog').style.removeProperty('--keyboard-offset');
   $('item-dialog').style.removeProperty('--entry-height');
   const photo = $('item-photo');
   if (photo.hasAttribute('src')) URL.revokeObjectURL(photo.src);
   photo.removeAttribute('src');
 });
-window.visualViewport?.addEventListener('resize', positionEntryDialog);
-window.visualViewport?.addEventListener('scroll', positionEntryDialog);
+window.visualViewport?.addEventListener('resize', positionEntryDialogs);
+window.visualViewport?.addEventListener('scroll', positionEntryDialogs);
+new ResizeObserver(layoutCountdownRing).observe($('auto-add-ring'));
 $('open-settings').addEventListener('click', () => {
-  $('brand-rules').value = state.routes.map(rule =>
-    `${rule.brand} = ${rule.store}${rule.website ? ' | ' + rule.website : ''}`).join('\n');
-  $('routes-status').textContent = '';
   $('gemini-message').textContent = '';
   $('gemini-key').value = '';
   $('home-assistant-message').textContent = '';
@@ -1230,7 +1281,6 @@ $('ding-feedback').addEventListener('change', event => setConfirmationChime(even
 for (const [id, preference] of Object.entries({
   'voice-input': 'voice', 'spoken-feedback': 'speak', 'keep-awake': 'awake',
   'flashlight-default': 'flashlight', 'camera-auto': 'autoCamera',
-  'live-item-detection': 'liveItems',
 })) {
   const control = $(id);
   control.checked = settings[preference];
@@ -1264,21 +1314,6 @@ themeControl.addEventListener('change', () => {
 });
 preferredTheme.addEventListener('change', applyTheme);
 applyTheme();
-$('routes-form').addEventListener('submit', event => {
-  event.preventDefault();
-  void submitWith($('save-routes'), async () => {
-    const status = $('routes-status');
-    try {
-      const routes = parseRoutes($('brand-rules').value);
-      const data = await request('/api/routes', { method: 'PUT', body: { routes } });
-      applyState(data.state);
-      status.textContent = 'Rules saved.';
-    } catch (error) {
-      status.textContent = error.message;
-    }
-  });
-});
-
 function renderGeminiSettings() {
   const mode = state.gemini || 'off';
   $('gemini-status').textContent = mode === 'managed' ? 'Server managed' : mode === 'connected' ? 'Connected' : 'Off';
@@ -1420,7 +1455,6 @@ $('toast-undo').addEventListener('click', () => {
   void action?.();
 });
 destinations.addEventListener('change', event => selectList(event.target.value));
-scanDestinations.addEventListener('change', event => selectList(event.target.value));
 settingsDestinations.addEventListener('change', renderStoreActions);
 document.querySelector('.top-nav [data-page="station"]').addEventListener('click', () => {
   if (document.body.dataset.page === 'station' && connection === 'online') void startCamera();

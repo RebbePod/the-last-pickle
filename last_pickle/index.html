@@ -26,15 +26,12 @@
         <div class="scanner" id="scanner">
           <video id="camera" autoplay playsinline muted hidden aria-label="Live rear camera feed"></video>
           <div class="scanner-shade"></div>
+          <div id="scan-swipe-area" aria-hidden="true"></div>
           <div class="scanner-top">
-            <div class="scan-store">
-              <span data-icon="store"></span>
-              <select id="scan-destination" aria-label="Add scans to store" disabled></select>
-              <span data-icon="chevron-down"></span>
-            </div>
+            <div id="scan-stores" role="group" aria-label="Scan destination"></div>
             <div class="scanner-controls">
+              <button type="button" class="scanner-icon" id="scan-store-menu" aria-label="Choose or add a store" title="Choose or add a store" aria-haspopup="dialog" aria-expanded="false" aria-controls="store-picker-dialog" data-icon="store"></button>
               <button type="button" class="scanner-icon" id="flashlight" aria-label="Flashlight" aria-pressed="false" title="Flashlight" data-icon="flashlight" hidden></button>
-              <button type="button" class="scanner-icon" id="stop-camera" aria-label="Turn off camera" title="Turn off camera" data-icon="video-off" hidden></button>
             </div>
           </div>
           <div class="scan-target" aria-hidden="true"><i></i><i></i><i></i><i></i><span></span></div>
@@ -42,9 +39,8 @@
             <p id="scan-hint" aria-live="polite"></p>
             <div class="capture-controls">
               <div class="capture-side">
-                <button type="button" class="scanner-icon" id="upload-button" aria-label="Upload photo" title="Upload photo" data-icon="image-up"></button>
+                <button type="button" class="scanner-icon" id="barcode-mode" aria-label="Barcode only" title="Barcode only" aria-pressed="false" data-icon="barcode"></button>
                 <button type="button" class="scanner-icon" id="toggle-chime" aria-label="Confirmation chime" aria-pressed="true" title="Mute confirmation chime" data-icon="volume-2"></button>
-                <input id="photo-input" type="file" accept="image/*" hidden>
               </div>
               <button type="button" id="camera-action" class="camera-action"><span data-icon="camera"></span><span id="camera-action-label">Start camera</span></button>
               <div class="capture-side">
@@ -68,7 +64,6 @@
             <span class="select-chevron" data-icon="chevron-down"></span>
           </div>
           <button type="button" id="refresh-lists" class="icon-button" aria-label="Refresh lists" title="Refresh lists" data-icon="refresh-cw" disabled></button>
-          <a id="store-website" class="icon-button" aria-label="Open store website" title="Open store website" target="_blank" rel="noopener noreferrer" data-icon="external-link" hidden></a>
         </div>
         <div class="list-content">
           <p class="field-hint" id="list-refresh-status" role="status" hidden></p>
@@ -102,7 +97,7 @@
       <div class="dialog-heading"><h2 id="item-title">Add an item</h2><button type="button" data-close aria-label="Close" data-icon="x"></button></div>
       <div class="review-evidence">
         <img id="item-photo" alt="Scanned item" hidden>
-        <div><p id="item-description"></p><p id="item-route" class="routing-note" hidden></p></div>
+        <p id="item-description"></p>
       </div>
       <div id="item-suggestions" class="item-suggestions" aria-label="Suggested item names" hidden></div>
       <label class="field-label" for="item-name">Item name</label>
@@ -121,7 +116,7 @@
       <input class="custom-detail" id="item-custom-detail" aria-label="Extra item detail" placeholder="e.g. 500 g" maxlength="40" disabled hidden>
       <div class="dialog-actions">
         <button type="button" id="reject-scan" class="secondary-button" data-close>Reject</button>
-        <button class="primary-button" type="submit" id="item-submit"><svg id="auto-add-ring" aria-hidden="true" hidden><path class="ring-track"></path><path class="ring-progress" pathLength="1"></path></svg><span id="auto-add-countdown" aria-hidden="true" hidden></span><span id="item-submit-label">Add item</span></button>
+        <button class="primary-button" type="submit" id="item-submit"><svg id="auto-add-ring" aria-hidden="true"><path class="ring-track"></path><path class="ring-progress" pathLength="1"></path></svg><span id="auto-add-countdown" aria-hidden="true" hidden></span><span id="item-submit-label">Add item</span></button>
         <span id="auto-add-help" hidden>This item will be added automatically. Edit or cancel to stop the timer.</span>
       </div>
       <p class="field-hint" id="auto-add-status" role="status"></p>
@@ -139,13 +134,11 @@
     </div>
   </dialog>
 
-  <dialog id="list-dialog">
+  <dialog id="list-dialog" aria-labelledby="list-dialog-title">
     <form id="list-form">
-      <div class="dialog-heading"><h2>New store</h2><button type="button" data-close aria-label="Close" data-icon="x"></button></div>
+      <div class="dialog-heading"><h2 id="list-dialog-title">New store</h2><button type="button" data-close aria-label="Close" data-icon="x"></button></div>
       <label class="field-label" for="list-name">Name</label>
       <input id="list-name" placeholder="e.g. Farmers market" autocomplete="off" maxlength="50" autofocus required>
-      <label class="field-label" for="list-website">Store website <span class="optional">optional</span></label>
-      <input type="url" id="list-website" placeholder="https://" maxlength="500">
       <button class="primary-button" type="submit" id="list-submit">Create store</button>
       <p class="field-hint" id="list-creation-status" role="status"></p>
     </form>
@@ -171,7 +164,6 @@
       <fieldset class="settings-section scan-settings">
         <legend>Scanning</legend>
         <label class="check-setting"><span>Start camera on Scan</span><input type="checkbox" id="camera-auto"></label>
-        <label class="check-setting"><span>Detect items without a barcode</span><input type="checkbox" id="live-item-detection"></label>
         <label class="check-setting"><span>Flashlight at startup</span><input type="checkbox" id="flashlight-default"></label>
         <label class="check-setting"><span>Keep screen awake</span><input type="checkbox" id="keep-awake"></label>
         <label class="check-setting"><span>Confirmation chime</span><input type="checkbox" id="ding-feedback"></label>
@@ -195,17 +187,9 @@
         <div class="settings-store">
           <select id="settings-destination" aria-label="Store to manage" disabled></select>
           <button type="button" id="new-list" class="icon-button new-list" aria-label="New shopping list" title="New shopping list" data-icon="plus"></button>
+          <button type="button" id="edit-list" class="icon-button" aria-label="Edit selected store" title="Edit selected store" data-icon="pencil" disabled></button>
           <button type="button" id="remove-list" class="icon-button" aria-label="Remove selected store" title="Remove selected store" data-icon="trash-2" hidden></button>
         </div>
-      </details>
-      <details class="settings-section settings-group">
-        <summary>Brand rules</summary>
-        <form id="routes-form">
-          <label class="field-label" for="brand-rules">Brand = Store | optional HTTPS website</label>
-          <textarea id="brand-rules" rows="5" maxlength="3600" spellcheck="false"></textarea>
-          <button class="secondary-button" type="submit" id="save-routes">Save rules</button>
-          <p class="field-hint" id="routes-status" role="status"></p>
-        </form>
       </details>
       <details class="settings-section settings-group">
         <summary>Google Keep <span id="home-assistant-status"></span></summary>

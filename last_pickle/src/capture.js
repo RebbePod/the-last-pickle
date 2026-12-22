@@ -92,23 +92,6 @@ export function drawFrame(video, target, canvas, limit) {
   return canvas;
 }
 
-export async function drawPhoto(file) {
-  const url = URL.createObjectURL(file);
-  try {
-    const photo = new Image();
-    photo.src = url;
-    await photo.decode();
-    const scale = Math.min(1, 1600 / Math.max(photo.naturalWidth, photo.naturalHeight));
-    const canvas = document.createElement('canvas');
-    canvas.width = Math.max(1, Math.round(photo.naturalWidth * scale));
-    canvas.height = Math.max(1, Math.round(photo.naturalHeight * scale));
-    canvas.getContext('2d', { willReadFrequently: true }).drawImage(photo, 0, 0, canvas.width, canvas.height);
-    return canvas;
-  } finally {
-    URL.revokeObjectURL(url);
-  }
-}
-
 export function spokenName(transcript) {
   return transcript
     .trim()

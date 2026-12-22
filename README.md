@@ -2,9 +2,10 @@
 
 The Last Pickle is a phone-first restock station for one household. Open it on a phone mounted with its rear camera pointing down, choose a list, and start the camera.
 
-- Recognized live barcodes add the matched product immediately. Tap **Scan item** for anything else, or **Upload photo** to scan a saved image. Both check the barcode first, then check printed text and appearance together. An unknown barcode can be remembered when you confirm its name.
+- While the camera is on, scanning runs automatically. It checks for a barcode first, then uses printed text and appearance to identify items held steady in the frame. The review shows a photo from the camera. Select **Barcode only** to use barcode lookup and skip label and image recognition. Confirming a name for an unknown barcode teaches the app that match.
 - Review uncertain scans, edit the name or destination, and add or reject the suggestion. **Undo** is available after adding. A short chime is on by default. Voice entry and spoken confirmations are separate opt-ins.
-- Brand rules suggest stores and allow an override in the review dialog. Great Value goes to Walmart, Trader Joe’s goes to Trader Joe’s, and Kirkland Signature goes to Costco. Edit **Settings → Brand routing** to add other brands, retailers, and optional HTTPS store links. The app creates a store list when its first item is added.
+- Swipe left or right across the camera or tap a store at the top to switch the scan destination.
+- Open **Settings → Stores** to create, rename, or remove a store. Choose the destination when you review an item.
 
 ## Install from the Home Assistant App Store
 
@@ -37,7 +38,7 @@ Open http://localhost:3000 on the same computer. Regular startup starts with emp
 2. Set `PANTRY_ACCESS_KEY` to a strong random household key of at least 16 characters before exposing the app. Give household members the HTTPS link and key. They can open the same lists and check off items on their phones.
 3. Open the site on your pantry phone. Add it to the Home Screen from the browser menu if available.
 
-Set `PANTRY_DATA_FILE` to a file on a persistent volume. The default is `data/household.json`. Back up this file to preserve lists, brand rules, and learned barcode names. Run one server process per data file.
+Set `PANTRY_DATA_FILE` to a file on a persistent volume. The default is `data/household.json`. Back up this file to preserve lists and learned barcode names. Run one server process per data file.
 
 ## Connect Google Gemini
 
@@ -61,7 +62,7 @@ Link to `https://your-pantry.example/?embed=1` for a compact scanner view. For a
 
 For a household-key-protected station, host the iframe and parent on the same site so browser session cookies can work. If a browser blocks camera or session access in the iframe, use its **Open The Last Pickle in a new tab** button.
 
-A same-origin web page or a server-side integration can use `GET /api/state` to read lists and `POST /api/items` with `name`, `listId`, and optionally `source` to add items. A protected server returns a session cookie from `POST /api/session` with the household key. Keep that key on the server side of integrations. Store URLs are ordinary links and can point to any HTTPS retailer.
+A same-origin web page or a server-side integration can use `GET /api/state` to read lists and `POST /api/items` with `name`, `listId`, and optionally `source` to add items. A protected server returns a session cookie from `POST /api/session` with the household key. Keep that key on the server side of integrations.
 
 ## Sync shopping lists with Google Keep
 

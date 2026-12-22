@@ -1,3 +1,10 @@
+# 0.1.18
+
+- Swipe across the live camera or tap a store in the scrolling row to switch the scan destination.
+- Detect items automatically while the camera is on and show a captured photo in the review. Barcode only replaces photo upload.
+- Rename stores in Settings, including store headings in a shared Google Keep checklist. Remove brand routing and store website links.
+- Keep the store form above the phone keyboard and show the auto-add countdown ring separately from the button's focus outline.
+
 # 0.1.17
 
 - Make the auto-add countdown ring move evenly around the Add item button using an SVG perimeter path.

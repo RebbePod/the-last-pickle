@@ -5,8 +5,7 @@ import { readFile, rm, stat } from 'node:fs/promises';
 import { dirname, extname, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkGeminiKey, normalizeGeminiKey } from './gemini.mjs';
-import { createHomeAssistant, deleteSharedHeading, isTodoEntity, sendToHomeAssistant, sendToSharedChecklist, sharedStoreItems, undoWindow } from './home-assistant.mjs';
-import { brandWords, defaultRoutes, storeWebsite } from './src/scan-rules.js';
+import { createHomeAssistant, deleteSharedHeading, isTodoEntity, renameSharedHeading, sendToHomeAssistant, sendToSharedChecklist, sharedStoreItems, titleKey, undoWindow } from './home-assistant.mjs';
 import { archiveStore, bindingFor, connectSharedChecklist, deletingStore, initializeShoppingState, replaceSnapshot, sharedSync, snapshotsFor, visibleItems } from './server/shopping-state.mjs';
 import { createStore, migrateSecrets, writeSecret } from './server/storage.mjs';
 import { readJson, readPhoto, respond, statusError } from './server/http.mjs';
@@ -45,8 +44,8 @@ if (haAddress && !environmentHaToken) {
 let homeAssistant = createHomeAssistant({ address: haAddress, token: environmentHaToken || storedHaToken });
 const environmentGeminiKey = process.env.PANTRY_GEMINI_KEY || '';
 const frameOrigins = (process.env.PANTRY_FRAME_ORIGINS || '').split(',').map(value => {
-  const link = storeWebsite(value.trim());
-  return link ? new URL(link).origin : '';
+  const url = URL.parse(value.trim());
+  return url?.protocol === 'https:' && !url.username && !url.password ? url.origin : '';
 }).filter(Boolean);
 let websiteGeminiKey = environmentGeminiKey ? '' : await readFile(geminiFile, 'utf8').catch(error => {
   if (error.code !== 'ENOENT') throw error;
@@ -70,13 +69,12 @@ const matches = (first, second) => timingSafeEqual(
 const cleanName = (value, limit) => typeof value === 'string' ? value.trim().replace(/\s+/gu, ' ').slice(0, limit) : '';
 const itemDisplayName = (name, detail) => detail ? `${name.slice(0, 119 - detail.length).trimEnd()} ${detail}` : name;
 const publicState = () => ({
-  revision: store.state.revision, lists: store.state.lists.map(({ id, name, website, keepHeading }) => ({
-    id, name, website,
+  revision: store.state.revision, lists: store.state.lists.map(({ id, name, keepHeading }) => ({
+    id, name,
     ...(store.state.sharedEntity && keepHeading?.entity === store.state.sharedEntity ? { canDeleteFromKeep: true } : {}),
     ...(deletingStore(store.state, id) ? { deleting: true } : {}),
   })),
-  items: visibleItems(store.state), routes: store.state.routes || defaultRoutes, demo,
-  archivedStores: store.state.archivedLists.map(list => list.name),
+  items: visibleItems(store.state), demo,
   gemini: environmentGeminiKey ? 'managed' : websiteGeminiKey ? 'connected' : 'off',
   webSetup: webSetupAllowed,
   homeAssistant: {
@@ -234,6 +232,8 @@ async function syncHomeAssistantList(client, listId, entity, job, forceRefresh) 
     let addedUid;
     if (job?.type === 'delete-store') {
       snapshot = await deleteSharedHeading(client, entity, job.heading);
+    } else if (job?.type === 'rename-store') {
+      snapshot = await renameSharedHeading(client, entity, job.heading, job.name);
     } else if (job?.type === 'add') {
       const recordBaseline = baseline => mutate(next => {
         const pending = next.haQueue.find(entry => entry.id === job.id);
@@ -273,6 +273,10 @@ async function syncHomeAssistantList(client, listId, entity, job, forceRefresh) 
     await mutate(next => {
       if (job?.type === 'delete-store') {
         archiveStore(next, next.lists.find(list => list.id === job.listId));
+      }
+      if (job?.type === 'rename-store' && snapshot.items.some(item => item.uid === job.heading)) {
+        const list = next.lists.find(list => list.id === job.listId);
+        if (list?.keepHeading?.uid === job.heading) list.name = job.name;
       }
       const changed = replaceSnapshot(next, listId, snapshot, addedUid, job?.item);
       if (job?.type === 'rename') {
@@ -424,37 +428,42 @@ async function updateGemini(request, response) {
 const recognizePhoto = createPhotoRecognizer();
 
 const dataWrite = async (request, response, path) => {
-  const body = await readJson(request, path === '/api/routes' ? 8192 : 4096);
+  const body = await readJson(request);
   const result = await mutate(next => {
-    if (path === '/api/routes' && request.method === 'PUT') {
-      if (!Array.isArray(body.routes) || body.routes.length > 20) throw statusError(400, 'Save up to 20 brand rules.');
-      const brands = new Set();
-      next.routes = body.routes.map(rule => {
-        const brand = cleanName(rule?.brand, 60);
-        const normalized = brandWords(brand);
-        const store = cleanName(rule?.store, 50);
-        const website = storeWebsite(rule?.website);
-        if (!normalized || !store || brands.has(normalized) || (rule?.website && !website)) {
-          throw statusError(400, 'Each rule needs a unique brand, a store, and optionally an HTTPS website.');
-        }
-        brands.add(normalized);
-        return { brand, store, website };
-      });
-      return {};
-    }
-
     if (updatingHomeAssistant) throw statusError(409, 'The Home Assistant connection is being updated. Try again shortly.');
 
-    if (path === '/api/lists' && request.method === 'POST') {
+    if (path === '/api/lists' && ['POST', 'PATCH'].includes(request.method)) {
       const name = cleanName(body.name, 50);
-      if (!name) throw statusError(400, 'Enter a list name.');
-      if (next.lists.some(list => list.name.toLowerCase() === name.toLowerCase())) {
-        throw statusError(409, 'That shopping list already exists.');
+      if (!name) throw statusError(400, 'Enter a store name.');
+      const editing = request.method === 'PATCH';
+      const existing = editing ? next.lists.find(list => list.id === body.listId) : undefined;
+      if (editing && !existing) throw statusError(404, 'This store is no longer in the app.');
+      if (existing && deletingStore(next, existing.id)) throw statusError(409, 'This store is being deleted.');
+      const renames = next.haQueue.filter(job => job.type === 'rename-store');
+      if (existing && renames.some(job => job.listId === existing.id)) {
+        throw statusError(409, 'Wait for this store’s name to sync before changing it again.');
       }
-      const website = storeWebsite(body.website);
-      if (body.website && !website) throw statusError(400, 'Enter a store link beginning with https://.');
-      const archived = next.archivedLists.find(list => list.name.toLowerCase() === name.toLowerCase());
-      const list = { ...archived, id: archived?.id || randomUUID(), name, ...(website ? { website } : {}) };
+      const duplicate = next.lists.some(list => list !== existing && titleKey(list.name) === titleKey(name))
+        || renames.some(job => titleKey(job.name) === titleKey(name));
+      if (duplicate) throw statusError(409, 'A store with that name already exists.');
+      if (existing) {
+        if (existing.name === name) return { list: { id: existing.id, name }, changed: false };
+        if (next.sharedEntity && existing.keepHeading?.entity === next.sharedEntity) {
+          next.haQueue.push({
+            id: randomUUID(), type: 'rename-store', listId: existing.id, entity: next.sharedEntity,
+            heading: existing.keepHeading.uid, name, readyAt: Date.now(),
+          });
+          return { queued: true };
+        }
+        if (next.sharedEntity && next.haQueue.some(job => job.type === 'add' && job.listId === existing.id)) {
+          throw statusError(409, 'Wait for the first items in this store to sync before renaming it.');
+        }
+        existing.name = name;
+        return { list: { id: existing.id, name } };
+      }
+
+      const archived = next.archivedLists.find(list => titleKey(list.name) === titleKey(name));
+      const list = { ...archived, id: archived?.id || randomUUID(), name };
       delete list.hiddenKeepHeading;
       if (archived) {
         delete list.keepHeading;
@@ -462,7 +471,7 @@ const dataWrite = async (request, response, path) => {
       }
       next.archivedLists = next.archivedLists.filter(entry => entry.id !== list.id);
       next.lists.push(list);
-      return { list, restored: Boolean(archived) };
+      return { list: { id: list.id, name }, restored: Boolean(archived) };
     }
 
     if (path === '/api/lists' && request.method === 'DELETE') {
@@ -492,15 +501,7 @@ const dataWrite = async (request, response, path) => {
       const detail = cleanName(body.detail, 40);
       const baseName = cleanName(body.name, 120);
       const name = baseName && itemDisplayName(baseName, detail);
-      let list = next.lists.find(entry => entry.id === body.listId);
-      const route = body.routeBrand && (next.routes || defaultRoutes).find(rule => brandWords(rule.brand) === brandWords(body.routeBrand));
-      if (name && route && !next.archivedLists.some(entry => brandWords(entry.name) === brandWords(route.store))) {
-        list = next.lists.find(entry => brandWords(entry.name) === brandWords(route.store));
-        if (!list) {
-          list = { id: randomUUID(), name: route.store, website: route.website };
-          next.lists.push(list);
-        }
-      }
+      const list = next.lists.find(entry => entry.id === body.listId);
       if (!name || !list) throw statusError(400, 'Enter an item and select a shopping list.');
       if (deletingStore(next, list.id)) throw statusError(409, 'This store is being deleted.');
       const code = typeof body.code === 'string' && validCode.test(body.code) ? body.code : null;

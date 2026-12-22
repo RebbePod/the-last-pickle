@@ -348,10 +348,18 @@ test('shared checklist restores discovered stores, syncs both ways, and retains 
     };
     const opened = await api('/api/lists/refresh', 'POST', { initial: true });
     const pantry = opened.lists.find(list => list.name === 'Pantry');
-    assert.ok(opened.items.some(item => item.listId === pantry.id && item.name === 'Rice'));
+    const rice = opened.items.find(item => item.listId === pantry.id && item.name === 'Rice');
+    assert.ok(rice);
     const refreshesAfterOpen = refreshes;
     await api('/api/lists/refresh', 'POST', { initial: true });
     assert.equal(refreshes, refreshesAfterOpen);
+    const renameStore = await api('/api/lists', 'PATCH', { listId: pantry.id, name: 'Pantry staples' });
+    assert.equal(renameStore.queued, true);
+    const withRenamedStore = await until(state => !state.homeAssistant.pending && state.lists.some(list => list.name === 'Pantry staples'));
+    assert.equal(withRenamedStore.lists.find(list => list.name === 'Pantry staples').id, pantry.id);
+    assert.equal(withRenamedStore.items.find(item => item.id === rice.id).listId, pantry.id);
+    assert.equal(items.find(item => item.uid === 'pantry-heading').summary, 'Pantry staples');
+    assert.deepEqual(children['pantry-heading'], ['pantry-rice']);
     const added = await api('/api/items', 'POST', { listId: costco, name: 'Eggs' });
     keepEdit = () => { items.find(item => item.uid === 'loose-milk').status = 'completed'; };
     const manual = await api('/api/lists/refresh', 'POST', {});
@@ -414,7 +422,7 @@ test('shared checklist restores discovered stores, syncs both ways, and retains 
     assert.equal(removedInKeep.lists.some(list => list.id === pantry.id), false);
     assert.equal(removedInKeep.items.some(item => item.id === pendingPantry.item.id || item.name === 'Rice'), false);
     assert.deepEqual(items.map(item => item.uid), ['loose-milk', 'loose-eggs']);
-    const restoredPantry = await api('/api/lists', 'POST', { name: 'Pantry' });
+    const restoredPantry = await api('/api/lists', 'POST', { name: 'Pantry staples' });
     assert.equal(restoredPantry.list.id, pantry.id);
     assert.ok(restoredPantry.state.items.some(item => item.id === pendingPantry.item.id));
 

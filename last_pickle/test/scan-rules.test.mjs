@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { combineScan, defaultRoutes, findStore, parseRoutes, resolveScan } from '../src/scan-rules.js';
+import { combineScan, resolveScan } from '../src/scan-rules.js';
 import { geminiPhoto } from '../gemini.mjs';
 
 test('Gemini runs only when local recognition cannot name the item', async () => {
-  const evidence = { routes: defaultRoutes, photo: { suggestions: ['Apple'] } };
+  const evidence = { photo: { suggestions: ['Apple'] } };
   let calls = 0;
   const ask = async () => {
     calls++;
@@ -23,14 +23,13 @@ test('barcode product and explicit brand take priority over OCR and appearance',
     product: { name: 'Diced Tomatoes', brand: 'Great Value' },
     ocr: { text: 'Diced Tomatoes', lines: [{ text: 'Tomato sauce', confidence: 96 }] },
     photo: { preferred: 'Tomato' },
-    routes: defaultRoutes,
   });
   assert.equal(match.name, 'Diced Tomatoes');
   assert.equal(match.source, 'barcode');
-  assert.equal(match.route.store, 'Walmart');
+  assert.equal(match.brand, 'Great Value');
 });
 
-test('a package brand suggests its store and the product text becomes the item name', () => {
+test('a recognized brand is skipped when choosing the item name from a label', () => {
   const match = combineScan({
     ocr: {
       text: 'TRADER JOE’S\nBLACK BEANS\nNutrition Facts',
@@ -40,26 +39,20 @@ test('a package brand suggests its store and the product text becomes the item n
         { text: 'BLACK BEANS', confidence: 91 },
       ],
     },
-    photo: { preferred: 'Lentils', suggestions: ['Lentils'] },
-    routes: defaultRoutes,
+    photo: { preferred: 'Lentils', suggestions: ['Lentils'], google: { brand: "Trader Joe's" } },
   });
   assert.equal(match.name, 'BLACK BEANS');
   assert.equal(match.source, 'label');
-  assert.equal(match.route.store, "Trader Joe's");
   assert.deepEqual(match.suggestions, ['BLACK BEANS', 'Lentils']);
 });
 
-test('unreadable text can fall back to appearance, with HTTPS retailer links only', () => {
+test('unreadable text can fall back to appearance', () => {
   const match = combineScan({
     ocr: { text: 'abc', lines: [{ text: 'abc', confidence: 31 }] },
     photo: { preferred: 'Broccoli', suggestions: ['Broccoli'] },
-    routes: defaultRoutes,
   });
   assert.equal(match.name, 'Broccoli');
   assert.equal(match.source, 'photo');
-  const custom = parseRoutes('Local Harvest = Corner Store | https://example.org/shop');
-  assert.equal(findStore(custom, 'LOCAL HARVEST black beans').store, 'Corner Store');
-  assert.throws(() => parseRoutes('Local Harvest = Corner Store | javascript:alert(1)'));
 });
 
 test('Google visual recognition sends the key in the header and reads structured results', async () => {

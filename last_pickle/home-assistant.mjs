@@ -178,6 +178,24 @@ export async function sendToSharedChecklist(job, client, storeName, recordBaseli
   return { snapshot, uid: added.uid };
 }
 
+export async function renameSharedHeading(client, entity, heading, name) {
+  let snapshot = await client.sharedItems(entity);
+  const current = snapshot.items.find(item => item.uid === heading);
+  if (!current) return snapshot;
+  const nested = new Set(Object.values(snapshot.children).flat());
+  if (nested.has(heading)) throw new Error('The Keep heading was moved under a different section.');
+  if (snapshot.items.some(item => item.uid !== heading && !nested.has(item.uid) && titleKey(item.summary) === titleKey(name))) {
+    throw new Error('That name is already in the shared Keep checklist.');
+  }
+  if (current.summary === name) return snapshot;
+  await client.rename(entity, heading, name);
+  snapshot = await client.sharedItems(entity);
+  if (!snapshot.items.some(item => item.uid === heading && item.summary === name)) {
+    throw new Error('Home Assistant has not confirmed the store name yet.');
+  }
+  return snapshot;
+}
+
 export async function deleteSharedHeading(client, entity, heading) {
   await client.refresh(entity);
   let snapshot = await client.sharedItems(entity);

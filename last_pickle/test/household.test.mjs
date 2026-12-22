@@ -74,6 +74,10 @@ test('shared lists deduplicate simultaneous scans and remember barcode names aft
     assert.equal((await pickedUp.json()).item.checked, true);
     const shared = await (await pantryPhone('/api/state')).json();
     assert.equal(shared.items.find(entry => entry.id === item.id).checked, true);
+    const renameStore = name => pantryPhone('/api/lists', { method: 'PATCH', body: { listId: 'groceries', name } });
+    assert.equal((await renameStore('COSTCO')).status, 409);
+    const renamedStore = await (await renameStore('  Weekly   groceries  ')).json();
+    assert.deepEqual(renamedStore.list, { id: 'groceries', name: 'Weekly groceries' });
     await household.stop();
     household = undefined;
 
@@ -81,6 +85,7 @@ test('shared lists deduplicate simultaneous scans and remember barcode names aft
     const afterRestart = await household.signIn();
     const persisted = await (await afterRestart('/api/state')).json();
     assert.equal(persisted.items.length, 2);
+    assert.equal(persisted.lists.find(list => list.id === item.listId).name, 'Weekly groceries');
     assert.equal(persisted.items.find(entry => entry.id === item.id).checked, true);
     const remembered = await (await afterRestart(`/api/products/${body.code}`)).json();
     assert.deepEqual(remembered, { name: 'Oat milk' });
