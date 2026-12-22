@@ -1,4 +1,4 @@
-name: Publish Docker image
+name: Publish Home Assistant release
 
 on:
   push:
@@ -13,12 +13,24 @@ on:
 
 permissions:
   contents: read
-  packages: write
+
+concurrency:
+  group: release-${{ inputs.release_tag || github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
+  IMAGE_NAME: rebbepod/the-last-pickle
 
 jobs:
   image:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      version: ${{ steps.version.outputs.tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -27,8 +39,6 @@ jobs:
       - name: Check release version
         id: version
         working-directory: last_pickle
-        env:
-          RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
         run: |
           version=$(node -p 'require("./package.json").version')
           test "$RELEASE_TAG" = "v$version"
@@ -48,7 +58,88 @@ jobs:
           context: ./last_pickle
           platforms: linux/amd64,linux/arm64
           push: true
-          tags: ghcr.io/rebbepod/the-last-pickle:${{ steps.version.outputs.tag }}
+          tags: ghcr.io/${{ env.IMAGE_NAME }}:${{ steps.version.outputs.tag }}
           labels: org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+  publish:
+    needs: image
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.image.outputs.version }}
+    steps:
+      - name: Verify public images for both architectures
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import time
+          import urllib.parse
+          import urllib.request
+
+          image = os.environ['IMAGE_NAME']
+          version = os.environ['VERSION']
+          base = f'https://ghcr.io/v2/{image}'
+          scope = urllib.parse.urlencode({'service': 'ghcr.io', 'scope': f'repository:{image}:pull'})
+          accept = ', '.join([
+              'application/vnd.oci.image.index.v1+json',
+              'application/vnd.oci.image.manifest.v1+json',
+              'application/vnd.docker.distribution.manifest.list.v2+json',
+              'application/vnd.docker.distribution.manifest.v2+json',
+          ])
+
+          def verify():
+              with urllib.request.urlopen(f'https://ghcr.io/token?{scope}', timeout=15) as response:
+                  token = json.load(response)['token']
+              headers = {'Authorization': f'Bearer {token}', 'Accept': accept}
+
+              def manifest(reference):
+                  request = urllib.request.Request(f'{base}/manifests/{reference}', headers=headers)
+                  with urllib.request.urlopen(request, timeout=15) as response:
+                      return json.load(response)
+
+              entries = {entry['platform']['architecture']: entry for entry in manifest(version)['manifests']
+                         if entry['platform']['os'] == 'linux'}
+              for arch in ('amd64', 'arm64'):
+                  layer = manifest(entries[arch]['digest'])['layers'][-1]['digest']
+                  request = urllib.request.Request(f'{base}/blobs/{layer}', headers={**headers, 'Range': 'bytes=0-0'})
+                  with urllib.request.urlopen(request, timeout=20) as response:
+                      if not response.read(1):
+                          raise RuntimeError(f'Image layer unavailable for {arch}')
+                  print(f'Verified anonymous pull for linux/{arch}')
+
+          for attempt in range(3):
+              try:
+                  verify()
+                  break
+              except (OSError, KeyError, RuntimeError, ValueError):
+                  if attempt == 2:
+                      raise
+                  time.sleep(5)
+          PY
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ env.RELEASE_TAG }}
+          fetch-depth: 0
+      - name: Publish Home Assistant update
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          git fetch origin main
+          current=$(git rev-parse origin/main)
+          release=$(git rev-parse HEAD)
+          if [ "$current" != "$release" ] && git merge-base --is-ancestor "$release" "$current"; then
+            gh release view "$RELEASE_TAG" --json isDraft --jq '.isDraft' | grep -qx false
+            exit
+          fi
+          git merge-base --is-ancestor "$current" "$release"
+          git push origin HEAD:main
+          if ! gh release view "$RELEASE_TAG" --json isDraft --jq '.isDraft' | grep -qx false; then
+            awk 'NR == 1 { next } /^# / { exit } { print }' last_pickle/CHANGELOG.md |
+              gh release create "$RELEASE_TAG" --verify-tag --title "The Last Pickle $VERSION" --notes-file -
+          fi

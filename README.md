@@ -85,3 +85,5 @@ Choose a destination on **Scan** to add items. To manage stores, open **Settings
 ## Run the whole app on Home Assistant OS
 
 Build a local Home Assistant app archive with `npm run package:ha`. The app opens through Home Assistant's sidebar and uses its Supervisor credential to access the connected to-do lists. [Installation guide](last_pickle/DOCS.md)
+
+For a release, bump the version in the add-on config and npm metadata, add its changelog entry, and push the matching `v` tag. GitHub Actions builds and checks both Docker images, then advances `main` and publishes the GitHub release.
