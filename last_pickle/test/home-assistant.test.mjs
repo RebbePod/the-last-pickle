@@ -228,7 +228,7 @@ test('store lists mirror Home Assistant and restore unsent changes from a prior 
   }
 });
 
-test('shared checklist nests items by store and retains credentials with fresh install data', { timeout: 30000 }, async () => {
+test('shared checklist restores discovered stores, syncs both ways, and retains credentials', { timeout: 30000 }, async () => {
   await mkdir('data', { recursive: true });
   const directory = await mkdtemp(join('data', 'ha-shared-test-'));
   const file = join(directory, 'pantry.json');
@@ -243,6 +243,8 @@ test('shared checklist nests items by store and retains credentials with fresh i
   const children = { heading: ['costco-milk'] };
   let nextUid = 1;
   let rejectIndent = true;
+  let refreshes = 0;
+  let keepEdit;
   const mock = createServer(async (request, response) => {
     assert.equal(request.headers.authorization, `Bearer ${token}`);
     response.setHeader('Content-Type', 'application/json');
@@ -256,6 +258,12 @@ test('shared checklist nests items by store and retains credentials with fresh i
     for await (const part of request) chunks.push(part);
     const body = JSON.parse(Buffer.concat(chunks));
     assert.equal(body.entity_id, entity);
+    if (request.url.endsWith('/update_entity')) {
+      refreshes++;
+      keepEdit?.();
+      keepEdit = undefined;
+      return response.end('[]');
+    }
     if (request.url.startsWith('/api/services/todo/get_items')) {
       return response.end(JSON.stringify({ service_response: { [entity]: { items } } }));
     }
@@ -315,11 +323,13 @@ test('shared checklist nests items by store and retains credentials with fresh i
     await writeFile(file, JSON.stringify({
       revision: 0, items: [], catalog: {},
       lists: [{ id: 'groceries', name: 'Groceries' }],
+      archivedLists: [{ id: 'costco', name: 'Costco', keepHeading: { entity, uid: 'heading' } }],
       haBindings: { groceries: entity },
     }));
     app = await startApp(file, address, secrets);
     const connected = await until(state => state.homeAssistant.sharedEntity === entity);
     const costco = connected.lists.find(list => list.name === 'Costco').id;
+    assert.equal(costco, 'costco');
     assert.equal(connected.gemini, 'connected');
     assert.deepEqual(connected.items.map(item => [item.listId, item.name, item.checked]), [
       ['groceries', 'Milk', false], ['groceries', 'Eggs', false], [costco, 'Milk', true],
@@ -334,8 +344,13 @@ test('shared checklist nests items by store and retains credentials with fresh i
     assert.deepEqual(children.heading, ['costco-milk', 'new-1']);
     assert.equal(items.filter(item => item.summary === 'Eggs').length, 2);
 
-    items.find(item => item.uid === 'new-1').summary = 'Brown eggs';
+    keepEdit = () => { items.find(item => item.uid === 'new-1').summary = 'Brown eggs'; };
+    const refreshesBefore = refreshes;
+    await app.stop();
+    app = undefined;
+    app = await startApp(file, address, secrets);
     await until(state => state.items.some(item => item.id === added.item.id && item.name === 'Brown eggs'));
+    assert.equal(refreshes, refreshesBefore + 1);
     await api('/api/items/' + added.item.id, 'PATCH', { checked: true });
     await until(state => state.homeAssistant.pending === 0);
     assert.equal(items.find(item => item.uid === 'new-1').status, 'completed');
@@ -343,6 +358,9 @@ test('shared checklist nests items by store and retains credentials with fresh i
 
     await api('/api/lists', 'DELETE', { listId: costco });
     assert.deepEqual(children.heading, ['costco-milk', 'new-1']);
+    items.find(item => item.uid === 'loose-milk').summary = 'Oat milk';
+    const archived = await until(state => state.items.some(item => item.name === 'Oat milk'));
+    assert.equal(archived.lists.some(list => list.id === costco), false);
     const restored = await api('/api/lists', 'POST', { name: 'Costco' });
     assert.equal(restored.list.id, costco);
     const refreshed = await until(state => state.items.some(item => item.name === 'Brown eggs'));

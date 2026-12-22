@@ -21,6 +21,10 @@ const webSetupAllowed = Boolean(demo || accessKey || ingressOnly);
 const haAddress = process.env.PANTRY_HA_URL || '';
 const suggestedHaEntity = process.env.PANTRY_HA_ENTITY || '';
 const environmentHaToken = process.env.PANTRY_HA_TOKEN || '';
+const keepSyncMinutes = Number(process.env.PANTRY_KEEP_SYNC_MINUTES ?? 1);
+if (!Number.isInteger(keepSyncMinutes) || keepSyncMinutes < 0 || keepSyncMinutes > 60) {
+  throw new Error('The Keep sync interval must be a whole number from 0 to 60 minutes.');
+}
 const secretsFile = process.env.PANTRY_SECRETS_FILE || dataFile;
 const haFile = `${secretsFile}.home-assistant`;
 const geminiFile = `${secretsFile}.gemini`;
@@ -151,18 +155,34 @@ function formatSnapshot(remoteItems, previous, listId, identity, addedUid, added
 
 function discoverSharedStores(data, { items, children }) {
   let changed = false;
+  const names = new Set();
   for (const { uid, summary } of items) {
     const name = typeof summary === 'string' ? summary.trim().replace(/\s+/gu, ' ') : '';
-    if (!name || !Object.hasOwn(children, uid)) continue;
-    const all = [...data.lists, ...data.archivedLists];
-    const matched = all.find(list => titleKey(list.name) === titleKey(name));
-    const discovered = all.find(list => list.keepHeading?.entity === data.sharedEntity && list.keepHeading.uid === uid);
-    if (matched) continue;
-    if (discovered) {
-      discovered.name = name;
-    } else {
-      data.lists.push({ id: randomUUID(), name, keepHeading: { entity: data.sharedEntity, uid } });
+    const key = titleKey(name);
+    if (!key || names.has(key) || !Object.hasOwn(children, uid)) continue;
+    names.add(key);
+    const sameHeading = list => list.keepHeading?.entity === data.sharedEntity && list.keepHeading.uid === uid;
+    const sameName = list => titleKey(list.name) === key;
+    const active = data.lists.find(sameName) || data.lists.find(sameHeading);
+    if (active) {
+      if (sameHeading(active) && sameName(active)) continue;
+      active.keepHeading = { entity: data.sharedEntity, uid };
+      if (!sameName(active)) active.name = name;
+      changed = true;
+      continue;
     }
+    const hidden = data.archivedLists.find(list => list.hiddenKeepHeading && sameHeading(list));
+    if (hidden) {
+      if (sameName(hidden)) continue;
+      hidden.name = name;
+      changed = true;
+      continue;
+    }
+    const archived = data.archivedLists.find(sameName) || data.archivedLists.find(sameHeading);
+    const list = { ...archived, id: archived?.id || randomUUID(), name, keepHeading: { entity: data.sharedEntity, uid } };
+    delete list.hiddenKeepHeading;
+    data.archivedLists = data.archivedLists.filter(entry => entry.id !== list.id);
+    data.lists.push(list);
     changed = true;
   }
   return changed;
@@ -208,7 +228,8 @@ function replaceSnapshot(data, listId, remoteItems, addedUid, addedItem) {
 const statusError = (status, message) => Object.assign(new Error(message), { status });
 const cleanName = (value, limit) => typeof value === 'string' ? value.trim().replace(/\s+/gu, ' ').slice(0, limit) : '';
 const publicState = () => ({
-  revision: state.revision, lists: state.lists, items: visibleItems(state), routes: state.routes || defaultRoutes, demo,
+  revision: state.revision, lists: state.lists.map(({ id, name, website }) => ({ id, name, website })),
+  items: visibleItems(state), routes: state.routes || defaultRoutes, demo,
   archivedStores: state.archivedLists.map(list => list.name),
   gemini: environmentGeminiKey ? 'managed' : websiteGeminiKey ? 'connected' : 'off',
   webSetup: webSetupAllowed,
@@ -318,6 +339,7 @@ const nextPoll = new Map();
 const pollInterval = 6_000;
 let updatingHomeAssistant = false;
 let nextSharedDetection = 0;
+let nextKeepRefresh = 0;
 
 function syncHomeAssistant() {
   if (!homeAssistant || updatingHomeAssistant) return;
@@ -351,6 +373,10 @@ async function syncHomeAssistantList(client, listId, entity, job) {
   const shared = listId === sharedSync;
   const readSnapshot = () => shared ? client.sharedItems(entity) : client.items(entity);
   try {
+    if (shared && !job && keepSyncMinutes && Date.now() >= nextKeepRefresh) {
+      nextKeepRefresh = Date.now() + keepSyncMinutes * 60_000;
+      await client.refresh(entity);
+    }
     if (!shared && !state.haLayout && Object.keys(state.haBindings).length === 1 && Date.now() >= nextSharedDetection) {
       nextSharedDetection = Date.now() + 60_000;
       const checklist = await client.sharedItems(entity).catch(() => null);
@@ -502,6 +528,7 @@ async function updateHomeAssistant(request, response) {
     if (!environmentHaToken) storedHaToken = nextToken;
     homeAssistant = nextClient;
     nextSharedDetection = 0;
+    nextKeepRefresh = 0;
     nextPoll.clear();
     return respond(response, 200, publicState());
   } finally {
@@ -582,6 +609,7 @@ const dataWrite = async (request, response, path) => {
       if (body.website && !website) throw statusError(400, 'Enter a store link beginning with https://.');
       const archived = next.archivedLists.find(list => list.name.toLowerCase() === name.toLowerCase());
       const list = { ...archived, id: archived?.id || randomUUID(), name, ...(website ? { website } : {}) };
+      delete list.hiddenKeepHeading;
       next.archivedLists = next.archivedLists.filter(entry => entry.id !== list.id);
       next.lists.push(list);
       return { list, restored: Boolean(archived) };
@@ -595,6 +623,7 @@ const dataWrite = async (request, response, path) => {
         throw statusError(409, 'Wait for this store’s pending changes to sync before removing it.');
       }
       next.lists = next.lists.filter(entry => entry.id !== list.id);
+      if (next.sharedEntity && list.keepHeading?.entity === next.sharedEntity) list.hiddenKeepHeading = true;
       next.archivedLists.push(list);
       return {};
     }

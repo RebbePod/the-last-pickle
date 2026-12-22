@@ -1,3 +1,8 @@
+# 0.1.6
+
+- Restore store sections found in Keep that older versions hid in the app.
+- Configure how often The Last Pickle requests changes from Keep. The default is one minute. Check-offs and removals still sync to Keep as they happen.
+
 # 0.1.5
 
 - Detect store sections on an existing single Google Keep connection and show them as separate stores in the app.

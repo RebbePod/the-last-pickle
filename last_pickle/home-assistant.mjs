@@ -80,6 +80,9 @@ export function createHomeAssistant({ address, token, send = fetch }) {
     async indent(entity, uid, parent) {
       await request('api/services/google_keep_sync/indent_item', { entity_id: entity, item: uid, under: parent });
     },
+    async refresh(entity) {
+      await request('api/services/homeassistant/update_entity', { entity_id: entity });
+    },
   };
 }
 

@@ -19,6 +19,7 @@ Object.assign(process.env, {
   PANTRY_HA_URL: 'http://supervisor/core/',
   PANTRY_HA_TOKEN: process.env.SUPERVISOR_TOKEN,
   PANTRY_HA_ENTITY: entity,
+  PANTRY_KEEP_SYNC_MINUTES: String(options.keep_sync_interval_minutes ?? 1),
 });
 
 await import('../server.mjs');
