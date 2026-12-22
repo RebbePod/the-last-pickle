@@ -5,7 +5,7 @@ import { drawFrame, jpegFrame, prepareLabelReader, readBarcode, readLabel, spoke
 import { combineScan, firstLocalMatch, resolveScan } from './scan-rules.js';
 import { appUrl } from './paths.js';
 import { version } from '../package.json';
-import { createSteadyFrameDetector, sampleFrame } from './steady-frame.js';
+import { createSteadyFrameDetector, hasSharpDetail, sampleFrame } from './steady-frame.js';
 
 const icons = import.meta.glob('/node_modules/lucide-static/icons/{barcode,camera,check,chevron-down,external-link,flashlight,image,keyboard,list-checks,mic,palette,pencil,plus,refresh-cw,scan-line,scan-text,settings-2,shopping-basket,sparkles,store,trash-2,volume-2,volume-x,x}.svg', {
   eager: true, query: '?raw', import: 'default',
@@ -26,6 +26,8 @@ const scanTarget = scanner.querySelector('.scan-target');
 const canvas = document.createElement('canvas');
 const frameSample = document.createElement('canvas');
 frameSample.width = frameSample.height = 16;
+const detailSample = document.createElement('canvas');
+detailSample.width = detailSample.height = 128;
 const steadyFrame = createSteadyFrameDetector();
 const sources = {
   barcode: { icon: 'barcode', name: 'Barcode' },
@@ -1112,7 +1114,7 @@ function scheduleCameraSleep() {
   }, Math.max(0, cameraIdleDeadline - performance.now()));
 }
 
-function scheduleScan(delay = 210) {
+function scheduleScan(delay = 125) {
   clearTimeout(scanTimer);
   if (stream && !scanningFrame) scanTimer = setTimeout(scanFrame, delay);
 }
@@ -1126,6 +1128,7 @@ async function setFocusMode(track, focusMode) {
 async function scanFrame() {
   const activeStream = stream;
   if (!activeStream) return;
+  const startedAt = performance.now();
   const listId = selected;
   const active = () => stream === activeStream && selected === listId && !recognition && !document.hidden
     && connection === 'online' && !document.querySelector('dialog[open]');
@@ -1166,7 +1169,9 @@ async function scanFrame() {
       if (active()) lastSeen = performance.now();
     } else {
       if (now - lastSeen > 1400) heldCode = undefined;
-      if (mode === 'photo' || (!mode && !settings.barcodeOnly && !heldCode && steadyFrame.observe(sampleFrame(canvas, frameSample), now))) {
+      const ready = !mode && !settings.barcodeOnly && steadyFrame.observe(sampleFrame(canvas, frameSample), now,
+        () => hasSharpDetail(sampleFrame(canvas, detailSample), detailSample.width));
+      if (mode === 'photo' || ready) {
         if (mode) steadyFrame.hold(sampleFrame(canvas, frameSample));
         await runCapture(scan => scanItem(canvas, listId, { ...scan, mode }), active);
       } else if (mode === 'barcode') {
@@ -1181,7 +1186,7 @@ async function scanFrame() {
     }
   } finally {
     scanningFrame = false;
-    scheduleScan();
+    scheduleScan(Math.max(32, 125 - (performance.now() - startedAt)));
   }
 }
 

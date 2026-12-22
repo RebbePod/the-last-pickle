@@ -1,3 +1,8 @@
+# 0.1.26
+
+- Use a muted fill and outline for active flashlight and sound buttons, with clear icons in both themes.
+- Check camera frames more often and automatically submit a photo as soon as the view is steady and sharp.
+
 # 0.1.25
 
 - Put Barcode to the left of Photo, with keyboard and voice entry on the same bottom row.

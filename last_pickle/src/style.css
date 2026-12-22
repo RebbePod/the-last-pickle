@@ -13,6 +13,8 @@
   --capture-bg: #ffffffed;
   --capture-ink: #18241e;
   --capture-line: #cad7ce;
+  --capture-active: #e7ece9;
+  --capture-active-line: #84968b;
   --button-ink: white;
   --toast-color: #174832;
   --nav-space: calc(62px + env(safe-area-inset-bottom));
@@ -33,6 +35,8 @@
   --capture-bg: #1b211fee;
   --capture-ink: #f0f5f2;
   --capture-line: #54645c;
+  --capture-active: #35413b;
+  --capture-active-line: #81968a;
   --button-ink: #14241b;
 }
 * { box-sizing: border-box; }
@@ -144,8 +148,11 @@ h1, h2, h3, p { margin: 0; }
 .preview-controls .scanner-icon { border: 0; background: transparent; }
 .preview-controls .scanner-icon + .scanner-icon { margin-top: 2px; }
 .preview-controls .scanner-icon:hover { background: var(--wash); }
-.preview-controls .scanner-icon[aria-pressed="true"] { color: var(--accent-deep); }
-.preview-controls #flashlight[aria-pressed="true"] { background: var(--frame); color: #15251c; }
+.preview-controls .scanner-icon[aria-pressed="true"] {
+  background: var(--capture-active);
+  color: var(--capture-ink);
+  box-shadow: inset 0 0 0 1px var(--capture-active-line);
+}
 @media (prefers-reduced-motion: reduce) {
   #scan-stores button { transition: none; }
 }
