@@ -1,3 +1,10 @@
+# 0.1.16
+
+- Tap an item's name to edit its name and quantity. Only the checkbox marks an item done.
+- Enter any number of seconds for auto-add, or 0 to turn it off.
+- Use the same store picker everywhere, with more room on phones and an always-visible + button for new stores.
+- Sync item edits to Home Assistant.
+
 # 0.1.15
 
 - Show the auto-add countdown around the entire Add item button and default to 10 seconds.

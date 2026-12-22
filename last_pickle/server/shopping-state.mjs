@@ -55,6 +55,7 @@ export function visibleItems(data) {
   for (const job of data.haQueue) {
     if (job.type === 'add') items.set(job.item.id, job.item);
     else if (job.type === 'remove') items.delete(job.itemId);
+    else if (job.type === 'rename' && items.has(job.itemId)) items.set(job.itemId, { ...items.get(job.itemId), ...job.edits });
     else if (items.has(job.itemId)) items.set(job.itemId, { ...items.get(job.itemId), checked: job.checked });
   }
   return [...items.values()].filter(item => active.has(item.listId));
@@ -107,7 +108,8 @@ function reconcileSharedStores(data, { items, children }) {
     for (const job of pending) {
       if (job.type !== 'add' || pending.some(edit => edit.type === 'remove' && edit.itemId === job.id)) continue;
       const check = pending.findLast(edit => edit.type === 'check' && edit.itemId === job.id);
-      data.items.push({ ...job.item, checked: check?.checked ?? job.item.checked, localOnly: true });
+      const rename = pending.findLast(edit => edit.type === 'rename' && edit.itemId === job.id);
+      data.items.push({ ...job.item, ...rename?.edits, checked: check?.checked ?? job.item.checked, localOnly: true });
     }
     data.haQueue = data.haQueue.filter(job => job.listId !== list.id);
     archiveStore(data, list);

@@ -132,13 +132,8 @@ let entryDetail = '';
 let creatingEntryStore = false;
 
 function openEntryPicker(type) {
-  for (const [name, trigger, options] of [
-    ['store', 'item-destination', 'item-store-options'],
-    ['detail', 'item-detail', 'item-detail-options'],
-  ]) {
-    $(options).hidden = name !== type;
-    $(trigger).setAttribute('aria-expanded', name === type);
-  }
+  $('item-detail-options').hidden = type !== 'detail';
+  $('item-detail').setAttribute('aria-expanded', type === 'detail');
 }
 
 function chooseEntryDetail(detail) {
@@ -164,6 +159,33 @@ for (const [value, label] of [['', 'None'], ...detailPresets.map(value => [value
   $('item-detail-options').append(button);
 }
 
+let activeStorePicker;
+const storeTriggers = new Map();
+
+function syncStoreTriggers() {
+  for (const [control, trigger] of storeTriggers) {
+    trigger.querySelector('.store-picker-value').textContent = control.selectedOptions[0]?.label || 'Choose store';
+  }
+}
+
+function openStorePicker(trigger, options, current, choose) {
+  activeStorePicker = { trigger, choose };
+  $('store-picker-options').replaceChildren(...options.map(({ id, name }) => {
+    const row = document.createElement('button');
+    row.type = 'button';
+    row.textContent = name;
+    row.setAttribute('aria-pressed', id === current);
+    row.addEventListener('click', () => {
+      choose(id);
+      $('store-picker-dialog').close();
+    });
+    return row;
+  }));
+  trigger.setAttribute('aria-expanded', 'true');
+  $('store-picker-dialog').showModal();
+  $('store-picker-options').querySelector('[aria-pressed="true"]')?.scrollIntoView({ block: 'nearest' });
+}
+
 function renderEntryStores() {
   if (!itemDraft) return;
   const stores = state.lists.filter(list => !list.deleting);
@@ -173,26 +195,42 @@ function renderEntryStores() {
   }
   const choice = stores.find(store => store.id === itemDraft.destination);
   $('item-store-value').textContent = choice?.name || 'Choose store';
-  const options = stores.map(store => {
-    const row = document.createElement('button');
-    row.type = 'button';
-    row.textContent = store.name;
-    row.setAttribute('aria-pressed', store.id === choice?.id);
-    row.addEventListener('click', () => {
-      itemDraft.destination = store.id;
-      renderEntryStores();
-      openEntryPicker();
-      $('item-destination').focus();
-    });
-    return row;
-  });
-  const add = document.createElement('button');
-  add.type = 'button';
-  add.className = 'add-store-option';
-  add.textContent = '+ New store';
-  add.addEventListener('click', () => openNewStore(true));
-  $('item-store-options').replaceChildren(...options, add);
+  return stores;
 }
+
+for (const [id, label] of [
+  ['scan-destination', 'Add scans to store'], ['destination', 'Shopping list destination'],
+  ['settings-destination', 'Store to manage'], ['home-assistant-store', 'Connected store'],
+]) {
+  const control = $(id);
+  const trigger = document.createElement('button');
+  trigger.type = 'button';
+  trigger.className = 'picker-trigger store-trigger';
+  trigger.setAttribute('aria-expanded', 'false');
+  trigger.setAttribute('aria-controls', 'store-picker-dialog');
+  trigger.setAttribute('aria-haspopup', 'dialog');
+  trigger.setAttribute('aria-label', label);
+  trigger.innerHTML = '<span class="store-picker-value">Choose store</span><span aria-hidden="true">' + icon('chevron-down') + '</span>';
+  storeTriggers.set(control, trigger);
+  control.hidden = true;
+  control.after(trigger);
+  trigger.addEventListener('click', () => {
+    if (control.id === 'home-assistant-store' && $('save-home-assistant').disabled) return;
+    openStorePicker(trigger, [...control.options].filter(option => !option.disabled)
+      .map(option => ({ id: option.value, name: option.label })), control.value, id => {
+      if (![...control.options].some(option => option.value === id)) control.add(new Option(state.lists.find(list => list.id === id).name, id));
+      control.value = id;
+      control.dispatchEvent(new Event('change'));
+      syncStoreTriggers();
+    });
+  });
+}
+
+$('store-picker-dialog').addEventListener('close', () => {
+  activeStorePicker?.trigger.setAttribute('aria-expanded', 'false');
+  activeStorePicker = undefined;
+});
+$('picker-new-store').addEventListener('click', () => openNewStore(true));
 
 function prepareChime() {
   if (!settings.ding) return;
@@ -349,6 +387,7 @@ function renderLists() {
   $('store-website').hidden = !website;
   if (website) $('store-website').href = website;
   destinations.disabled = !selected;
+  syncStoreTriggers();
   for (const control of [$('quick-name'), $('quick-add')]) control.disabled = !selected || Boolean(activeList?.deleting);
   quickDetails.setDisabled(!selected || Boolean(activeList?.deleting));
   $('item-count').textContent = `${pending.length} ${pending.length === 1 ? 'item' : 'items'}`;
@@ -386,16 +425,23 @@ function itemRow(item) {
   toggle.dataset.focusItem = item.id;
   toggle.setAttribute('role', 'checkbox');
   toggle.setAttribute('aria-checked', item.checked);
+  toggle.setAttribute('aria-label', item.name);
   const box = document.createElement('span');
   box.className = 'item-box';
   box.setAttribute('aria-hidden', 'true');
   if (item.checked) box.innerHTML = icon('check');
-  const label = document.createElement('span');
+  const label = document.createElement('button');
+  label.type = 'button';
   label.className = 'item-name';
   label.textContent = item.name;
-  toggle.append(box, label);
+  label.dataset.checked = item.checked;
+  label.setAttribute('aria-label', `Edit ${item.name}`);
+  label.addEventListener('click', () => openItem({
+    name: item.baseName || item.name, listId: item.listId, editing: item,
+  }));
+  toggle.append(box);
   toggle.addEventListener('click', () => updateItem(item, !item.checked));
-  row.append(toggle);
+  row.append(toggle, label);
 
   if (!item.checked) {
     const source = sources[item.source] || sources.manual;
@@ -516,17 +562,19 @@ function startAutoAdd() {
   tick(performance.now());
 }
 
-function openItem({ source = 'manual', name = '', code, brand, route, description, suggestions = [], listId = selected, jpeg, live = false } = {}) {
+function openItem({ source = 'manual', name = '', code, brand, route, description, suggestions = [], listId = selected, jpeg, live = false, editing } = {}) {
   if (route && state.archivedStores?.some(name => brandWords(name) === brandWords(route.store))) route = undefined;
   if (!listId && !route) {
     showToast('Wait for your shopping list to load.', { error: true });
     return;
   }
   const routedList = route && state.lists.find(list => brandWords(list.name) === brandWords(route.store));
-  itemDraft = { source, code, brand, route, listId,
+  itemDraft = { source, code, brand, route, listId, editing,
     destination: route ? routedList?.id || 'brand-route' : listId, playChime: !name && !suggestions.length };
   renderEntryStores();
-  $('item-title').textContent = source === 'voice' ? 'Confirm item' : jpeg || code ? 'Add scan' : 'Add item';
+  $('item-title').textContent = editing ? 'Edit item' : source === 'voice' ? 'Confirm item' : jpeg || code ? 'Add scan' : 'Add item';
+  $('item-submit-label').textContent = editing ? 'Save changes' : 'Add item';
+  $('item-store-field').hidden = Boolean(editing);
   $('item-description').textContent = description || '';
   $('item-description').hidden = !description;
   $('item-route').hidden = !route;
@@ -545,6 +593,11 @@ function openItem({ source = 'manual', name = '', code, brand, route, descriptio
   input.value = name.slice(0, 120);
   $('item-custom-detail').value = '';
   chooseEntryDetail('');
+  if (editing?.detail) {
+    const preset = detailPresets.includes(editing.detail);
+    chooseEntryDetail(preset ? editing.detail : 'custom');
+    if (!preset) $('item-custom-detail').value = editing.detail;
+  }
   const suggestionList = $('item-suggestions');
   suggestionList.hidden = suggestions.length === 0;
   suggestionList.replaceChildren(...suggestions.map(suggestion => {
@@ -945,22 +998,41 @@ $('item-form').addEventListener('submit', event => {
   const draft = itemDraft;
   void submitWith($('item-submit'), async () => {
     const choice = draft.destination;
-    await addItem($('item-name').value, draft.source, {
+    const name = $('item-name').value.trim();
+    const detail = entryDetail === 'custom' ? $('item-custom-detail').value : entryDetail;
+    if (draft.editing) {
+      try {
+        const data = await request(`/api/items/${draft.editing.id}`, { method: 'PATCH', body: { name, detail } });
+        applyState(data.state);
+        $('item-dialog').close();
+      } catch (error) {
+        $('auto-add-status').textContent = error.message;
+      }
+      return;
+    }
+    await addItem(name, draft.source, {
       ...draft,
-      detail: entryDetail === 'custom' ? $('item-custom-detail').value : entryDetail,
+      detail,
       listId: choice === 'brand-route' ? draft.listId : choice,
       routeBrand: choice === 'brand-route' ? draft.route.brand : undefined,
     });
     $('item-dialog').close();
   });
 });
-for (const [id, type] of [['item-destination', 'store'], ['item-detail', 'detail']]) {
-  $(id).addEventListener('click', event => {
-    cancelAutoAddForEdit(event);
-    if (type === 'store') renderEntryStores();
-    openEntryPicker($(id).getAttribute('aria-expanded') === 'true' ? undefined : type);
+$('item-destination').addEventListener('click', event => {
+  cancelAutoAddForEdit(event);
+  const stores = renderEntryStores();
+  if (!stores) return;
+  openEntryPicker();
+  openStorePicker(event.currentTarget, stores, itemDraft.destination, id => {
+    itemDraft.destination = id;
+    renderEntryStores();
   });
-}
+});
+$('item-detail').addEventListener('click', event => {
+  cancelAutoAddForEdit(event);
+  openEntryPicker($('item-detail-options').hidden ? 'detail' : undefined);
+});
 for (const event of ['pointerdown', 'keydown', 'input', 'change', 'focusin', 'compositionstart']) {
   $('item-form').addEventListener(event, cancelAutoAddForEdit);
 }
@@ -979,7 +1051,7 @@ $('quick-form').addEventListener('submit', event => {
 });
 $('list-form').addEventListener('submit', event => {
   event.preventDefault();
-  const draft = creatingEntryStore ? itemDraft : undefined;
+  const picker = creatingEntryStore ? activeStorePicker : undefined;
   void submitWith($('list-submit'), async () => {
     let data;
     try {
@@ -989,14 +1061,14 @@ $('list-form').addEventListener('submit', event => {
       return;
     }
     applyState(data.state);
-    if (draft && itemDraft === draft) {
-      draft.destination = data.list.id;
-      renderEntryStores();
-      openEntryPicker();
-    } else if (!draft) selectList(data.list.id);
     $('list-dialog').close();
-    if (draft && itemDraft === draft) $('item-destination').focus();
-    else showToast(`${data.restored ? 'Restored' : 'Created'} ${data.list.name}.`);
+    if (picker && activeStorePicker === picker) {
+      picker.choose(data.list.id);
+      $('store-picker-dialog').close();
+    } else if (!picker) {
+      selectList(data.list.id);
+      showToast(`${data.restored ? 'Restored' : 'Created'} ${data.list.name}.`);
+    }
   });
 });
 function openNewStore(fromEntry = false) {
@@ -1158,7 +1230,12 @@ $('app-version').textContent = `Version ${version}`;
 const delayControl = $('auto-add-delay');
 delayControl.value = String(settings.autoAddDelay);
 delayControl.addEventListener('change', () => {
-  settings.autoAddDelay = Number(delayControl.value);
+  const delay = delayControl.valueAsNumber;
+  if (!Number.isFinite(delay) || delay < 0) {
+    delayControl.value = String(settings.autoAddDelay);
+    return;
+  }
+  settings.autoAddDelay = delay;
   saveSettings();
 });
 themeControl.value = settings.theme;
@@ -1236,6 +1313,7 @@ function renderHomeAssistantSettings() {
     const current = store.value || selected;
     store.replaceChildren(...storeOptions.map(([id, name]) => new Option(name, id, false, id === current)));
   }
+  syncStoreTriggers();
   const linked = Boolean(shared ? integration?.sharedEntity : bindings[store.value]);
   const count = Object.keys(bindings).length;
   const error = integration?.errors?.[shared ? selected : store.value];

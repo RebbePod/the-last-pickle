@@ -1,6 +1,6 @@
 name: The Last Pickle
 description: Scan groceries into your Home Assistant and Google Keep shopping lists.
-version: "0.1.15"
+version: "0.1.16"
 slug: last_pickle
 homeassistant: "2025.10.0"
 arch:

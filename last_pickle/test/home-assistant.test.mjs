@@ -285,7 +285,9 @@ test('shared checklist restores discovered stores, syncs both ways, and retains 
       }
       children[body.under].push(body.item);
     } else if (request.url.endsWith('/update_item')) {
-      items.find(item => item.uid === body.item).status = body.status;
+      const item = items.find(item => item.uid === body.item);
+      if (body.status) item.status = body.status;
+      if (body.rename) item.summary = body.rename;
     } else if (request.url.endsWith('/remove_item')) {
       items.splice(items.findIndex(item => item.uid === body.item), 1);
       for (const [uid, entries] of Object.entries(children)) children[uid] = entries.filter(item => item !== body.item);
@@ -379,6 +381,11 @@ test('shared checklist restores discovered stores, syncs both ways, and retains 
     await until(state => state.homeAssistant.pending === 0 && refreshes > beforeCheckOff);
     assert.equal(items.find(item => item.uid === 'new-1').status, 'completed');
     assert.equal(items.find(item => item.uid === 'loose-eggs').status, open);
+    await api('/api/items/' + added.item.id, 'PATCH', { name: 'Fresh eggs', detail: '×2' });
+    const renamed = await until(state => state.homeAssistant.pending === 0);
+    assert.equal(items.find(item => item.uid === 'new-1').summary, 'Fresh eggs ×2');
+    assert.equal(items.find(item => item.uid === 'new-1').status, 'completed');
+    assert.equal(renamed.items.find(item => item.id === added.item.id).detail, '×2');
 
     const hiddenRequest = await fetch(app.base + '/api/lists', {
       method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ listId: costco }),
@@ -387,7 +394,7 @@ test('shared checklist restores discovered stores, syncs both ways, and retains 
     assert.deepEqual(children.heading, ['costco-milk', 'new-1']);
     const refreshed = await api('/api/lists/refresh', 'POST', {});
     assert.equal(refreshed.lists.some(list => list.id === costco), true);
-    await api('/api/items/' + refreshed.items.find(item => item.name === 'Brown eggs').id, 'DELETE', {});
+    await api('/api/items/' + refreshed.items.find(item => item.name === 'Fresh eggs ×2').id, 'DELETE', {});
     await until(state => state.homeAssistant.pending === 0);
     assert.deepEqual(children.heading, ['costco-milk']);
     assert.ok(items.some(item => item.uid === 'loose-eggs'));

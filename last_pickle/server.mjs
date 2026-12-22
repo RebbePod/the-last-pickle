@@ -68,6 +68,7 @@ const matches = (first, second) => timingSafeEqual(
   createHash('sha256').update(second).digest(),
 );
 const cleanName = (value, limit) => typeof value === 'string' ? value.trim().replace(/\s+/gu, ' ').slice(0, limit) : '';
+const itemDisplayName = (name, detail) => detail ? `${name.slice(0, 119 - detail.length).trimEnd()} ${detail}` : name;
 const publicState = () => ({
   revision: store.state.revision, lists: store.state.lists.map(({ id, name, website, keepHeading }) => ({
     id, name, website,
@@ -255,12 +256,15 @@ async function syncHomeAssistantList(client, listId, entity, job, forceRefresh) 
         const uid = job.uid || snapshotsFor(store.state)[job.listId]?.find(item => item.id === job.itemId)?.uid;
         const actionable = shared ? Object.values(sharedStoreItems(snapshot, store.state.lists)).flat() : snapshot;
         const current = uid && actionable.find(item => item.uid === uid);
-        if (current && (job.type === 'remove' || (current.status === 'completed') !== job.checked)) {
+        const needsChange = item => job.type === 'remove' || (job.type === 'rename'
+          ? item.summary !== job.edits.name : (item.status === 'completed') !== job.checked);
+        if (current && needsChange(current)) {
           if (job.type === 'remove') await client.remove(entity, uid);
+          else if (job.type === 'rename') await client.rename(entity, uid, job.edits.name);
           else await client.check(entity, uid, job.checked);
           snapshot = await readSnapshot();
           const updated = (shared ? snapshot.items : snapshot).find(item => item.uid === uid);
-          if (job.type === 'remove' ? updated : updated && (updated.status === 'completed') !== job.checked) {
+          if (updated && needsChange(updated)) {
             throw new Error('Home Assistant has not confirmed the change yet.');
           }
         }
@@ -271,6 +275,10 @@ async function syncHomeAssistantList(client, listId, entity, job, forceRefresh) 
         archiveStore(next, next.lists.find(list => list.id === job.listId));
       }
       const changed = replaceSnapshot(next, listId, snapshot, addedUid, job?.item);
+      if (job?.type === 'rename') {
+        const item = Object.values(snapshotsFor(next)).flat().find(item => item.id === job.itemId);
+        if (item?.name === job.edits.name) Object.assign(item, job.edits);
+      }
       const errorChanged = next.haErrors[listId] !== refreshError;
       if (refreshError) next.haErrors[listId] = refreshError;
       else delete next.haErrors[listId];
@@ -483,7 +491,7 @@ const dataWrite = async (request, response, path) => {
     if (path === '/api/items' && request.method === 'POST') {
       const detail = cleanName(body.detail, 40);
       const baseName = cleanName(body.name, 120);
-      const name = detail && baseName ? `${baseName.slice(0, 119 - detail.length).trimEnd()} ${detail}` : baseName;
+      const name = baseName && itemDisplayName(baseName, detail);
       let list = next.lists.find(entry => entry.id === body.listId);
       const route = body.routeBrand && (next.routes || defaultRoutes).find(rule => brandWords(rule.brand) === brandWords(body.routeBrand));
       if (name && route && !next.archivedLists.some(entry => brandWords(entry.name) === brandWords(route.store))) {
@@ -520,6 +528,21 @@ const dataWrite = async (request, response, path) => {
       const item = visibleItems(next).find(entry => entry.id === match[1]);
       if (!item) throw statusError(404, 'This item is no longer on the list.');
       if (deletingStore(next, item.listId)) throw statusError(409, 'This store is being deleted.');
+      if (request.method === 'PATCH' && Object.hasOwn(body, 'name')) {
+        const baseName = cleanName(body.name, 120);
+        if (!baseName) throw statusError(400, 'Enter an item name.');
+        const detail = cleanName(body.detail, 40);
+        const name = itemDisplayName(baseName, detail);
+        const edits = { name, baseName, detail };
+        const local = next.items.find(entry => entry.id === item.id);
+        if (local) Object.assign(local, edits);
+        else {
+          const uid = snapshotsFor(next)[item.listId]?.find(entry => entry.id === item.id)?.uid;
+          next.haQueue.push({ id: randomUUID(), type: 'rename', itemId: item.id, listId: item.listId,
+            entity: bindingFor(next, item.listId), uid, name: item.name, edits, readyAt: Date.now() });
+        }
+        return { item: { ...item, ...edits } };
+      }
       if (request.method === 'PATCH' && typeof body.checked !== 'boolean') {
         throw statusError(400, 'Provide the purchased status.');
       }

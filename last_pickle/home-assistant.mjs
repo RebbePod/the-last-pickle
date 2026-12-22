@@ -59,6 +59,9 @@ export function createHomeAssistant({ address, token, send = fetch }) {
     async check(entity, uid, checked) {
       await action('update_item', entity, { item: uid, status: checked ? 'completed' : 'needs_action' });
     },
+    async rename(entity, uid, name) {
+      await action('update_item', entity, { item: uid, rename: name });
+    },
     async remove(entity, uid) {
       await action('remove_item', entity, { item: uid });
     },

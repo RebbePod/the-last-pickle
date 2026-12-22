@@ -108,25 +108,35 @@
       <label class="field-label" for="item-name">Item name</label>
       <input id="item-name" placeholder="e.g. Rolled oats" autocomplete="off" inputmode="text" maxlength="120" autofocus required>
       <div class="entry-options">
-        <div>
+        <div id="item-store-field">
           <label class="field-label" for="item-destination">Add to</label>
-          <button type="button" class="picker-trigger" id="item-destination" aria-expanded="false" aria-controls="item-store-options"><span data-icon="store"></span><span id="item-store-value"></span><span data-icon="chevron-down"></span></button>
+          <button type="button" class="picker-trigger" id="item-destination" aria-expanded="false" aria-controls="store-picker-dialog" aria-haspopup="dialog"><span data-icon="store"></span><span id="item-store-value"></span><span data-icon="chevron-down"></span></button>
         </div>
         <div>
           <label class="field-label" for="item-detail">Quantity or size</label>
           <button type="button" class="picker-trigger" id="item-detail" aria-expanded="false" aria-controls="item-detail-options"><span id="item-detail-value">Optional</span><span data-icon="chevron-down"></span></button>
         </div>
       </div>
-      <div class="entry-picker" id="item-store-options" role="group" aria-label="Choose a store" hidden></div>
       <div class="entry-picker detail-options" id="item-detail-options" role="group" aria-label="Choose quantity or size" hidden></div>
       <input class="custom-detail" id="item-custom-detail" aria-label="Extra item detail" placeholder="e.g. 500 g" maxlength="40" disabled hidden>
       <div class="dialog-actions">
         <button type="button" id="reject-scan" class="secondary-button" data-close>Reject</button>
-        <button class="primary-button" type="submit" id="item-submit"><span id="auto-add-countdown" aria-hidden="true" hidden></span>Add item</button>
+        <button class="primary-button" type="submit" id="item-submit"><span id="auto-add-countdown" aria-hidden="true" hidden></span><span id="item-submit-label">Add item</span></button>
         <span id="auto-add-help" hidden>This item will be added automatically. Edit or cancel to stop the timer.</span>
       </div>
       <p class="field-hint" id="auto-add-status" role="status"></p>
     </form>
+  </dialog>
+
+  <dialog id="store-picker-dialog" aria-labelledby="store-picker-title">
+    <div class="dialog-inner">
+      <div class="dialog-heading">
+        <h2 id="store-picker-title">Choose store</h2>
+        <button type="button" id="picker-new-store" aria-label="New store" title="New store" data-icon="plus"></button>
+        <button type="button" data-close aria-label="Close" data-icon="x"></button>
+      </div>
+      <div id="store-picker-options" role="group" aria-label="Stores"></div>
+    </div>
   </dialog>
 
   <dialog id="list-dialog">
@@ -170,13 +180,7 @@
       </fieldset>
       <div class="settings-section theme-setting">
         <label for="auto-add-delay">Auto-add after</label>
-        <select id="auto-add-delay">
-          <option value="0">Off</option>
-          <option value="3">3 seconds</option>
-          <option value="5">5 seconds</option>
-          <option value="8">8 seconds</option>
-          <option value="10">10 seconds</option>
-        </select>
+        <div class="delay-setting"><input id="auto-add-delay" type="number" min="0" step="any" inputmode="decimal" aria-describedby="delay-hint"><span id="delay-hint">sec · 0 off</span></div>
       </div>
       <div class="settings-section theme-setting">
         <label for="app-theme">Theme</label>
