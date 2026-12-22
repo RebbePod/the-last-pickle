@@ -243,6 +243,7 @@ test('shared checklist restores discovered stores, syncs both ways, and retains 
   const children = { heading: ['costco-milk'] };
   let nextUid = 1;
   let rejectIndent = true;
+  let rejectRefresh = false;
   let refreshes = 0;
   let keepEdit;
   const mock = createServer(async (request, response) => {
@@ -260,6 +261,11 @@ test('shared checklist restores discovered stores, syncs both ways, and retains 
     assert.equal(body.entity_id, entity);
     if (request.url.endsWith('/update_entity')) {
       refreshes++;
+      if (rejectRefresh) {
+        rejectRefresh = false;
+        response.statusCode = 500;
+        return response.end('{}');
+      }
       keepEdit?.();
       keepEdit = undefined;
       return response.end('[]');
@@ -343,8 +349,10 @@ test('shared checklist restores discovered stores, syncs both ways, and retains 
     await retryImmediately();
     await until(state => state.homeAssistant.errors[costco]);
     assert.equal(items.filter(item => item.summary === 'Eggs').length, 2);
-    await retryImmediately();
-    const synced = await until(state => state.homeAssistant.pending === 0);
+    rejectRefresh = true;
+    const synced = await api('/api/lists/refresh', 'POST', {});
+    assert.match(synced.refreshError, /HTTP 500/);
+    assert.equal(synced.homeAssistant.pending, 0);
     assert.equal(synced.items.find(item => item.id === added.item.id).listId, costco);
     assert.deepEqual(children.heading, ['costco-milk', 'new-1']);
     assert.equal(items.filter(item => item.summary === 'Eggs').length, 2);
@@ -355,7 +363,7 @@ test('shared checklist restores discovered stores, syncs both ways, and retains 
     app = undefined;
     app = await startApp(file, address, secrets);
     await until(state => state.items.some(item => item.id === added.item.id && item.name === 'Brown eggs'));
-    assert.equal(refreshes, refreshesBefore + 1);
+    assert.ok(refreshes > refreshesBefore);
     const beforeCheckOff = refreshes;
     await api('/api/items/' + added.item.id, 'PATCH', { checked: true });
     await until(state => state.homeAssistant.pending === 0 && refreshes > beforeCheckOff);

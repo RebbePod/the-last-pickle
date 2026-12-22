@@ -1,3 +1,8 @@
+# 0.1.8
+
+- **Refresh lists** now retries pending writes that have finished their Undo window and reports writes that are still pending.
+- A failed Keep refresh no longer stops reconciliation with Home Assistant or prevents the app from attempting pending writes.
+
 # 0.1.7
 
 - Add a **Refresh lists** button to pull the latest connected lists on demand.

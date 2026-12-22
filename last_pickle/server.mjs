@@ -375,27 +375,28 @@ function startListSync(listId, entity, job, forceRefresh = false) {
   return task;
 }
 
+function nextSyncJob(listId, manualJobs) {
+  const earlierNames = new Set();
+  const earlierItems = new Set();
+  return state.haQueue.find(entry => {
+    if (listId !== sharedSync && entry.listId !== listId) return false;
+    const key = JSON.stringify([entry.listId, cleanName(entry.name, 120).toLowerCase()]);
+    const itemId = entry.itemId || entry.id;
+    const blocked = earlierNames.has(key) || earlierItems.has(itemId);
+    earlierNames.add(key);
+    earlierItems.add(itemId);
+    return !blocked && (manualJobs ? manualJobs.has(entry.id) : entry.readyAt <= Date.now());
+  });
+}
+
 function syncHomeAssistant() {
   if (!homeAssistant || updatingHomeAssistant || manualListRefresh) return;
   for (const [listId, entity] of syncTargets()) {
     if (syncingLists.has(listId)) continue;
-    if (refreshAfterChange.has(listId)) {
-      void startListSync(listId, entity, undefined, true);
-      continue;
-    }
-    const earlierNames = new Set();
-    const earlierItems = new Set();
-    const job = state.haQueue.find(entry => {
-      if (listId !== sharedSync && entry.listId !== listId) return false;
-      const key = JSON.stringify([entry.listId, cleanName(entry.name, 120).toLowerCase()]);
-      const itemId = entry.itemId || entry.id;
-      const blocked = earlierNames.has(key) || earlierItems.has(itemId);
-      earlierNames.add(key);
-      earlierItems.add(itemId);
-      return !blocked && entry.readyAt <= Date.now();
-    });
-    if (!job && (nextPoll.get(listId) || 0) > Date.now()) continue;
-    void startListSync(listId, entity, job);
+    const job = nextSyncJob(listId);
+    const forceRefresh = !job && refreshAfterChange.has(listId);
+    if (!job && !forceRefresh && (nextPoll.get(listId) || 0) > Date.now()) continue;
+    void startListSync(listId, entity, job, forceRefresh);
   }
 }
 
@@ -403,25 +404,41 @@ async function refreshLists(request, response) {
   await readJson(request);
   if (!manualListRefresh) {
     manualListRefresh = (async () => {
+      const started = Date.now();
+      const eligible = new Set(state.haQueue.filter(job => job.readyAt <= started || job.error).map(job => job.id));
       await Promise.all(syncingLists.values());
       if (updatingHomeAssistant) throw statusError(409, 'The Home Assistant connection is being updated. Try again shortly.');
       if (!homeAssistant) return;
       const results = await Promise.all(syncTargets().map(([id, entity]) => startListSync(id, entity, undefined, true)));
-      const error = results.find(Boolean);
-      if (error) throw statusError(502, error);
+      const writes = await Promise.all(syncTargets().map(async ([id, entity]) => {
+        let error;
+        for (let job = nextSyncJob(id, eligible); job && Date.now() - started < 28_000; job = nextSyncJob(id, eligible)) {
+          if (updatingHomeAssistant) break;
+          eligible.delete(job.id);
+          const jobError = await startListSync(id, entity, job);
+          error ||= jobError;
+        }
+        return error;
+      }));
+      return writes.find(Boolean) || results.find(Boolean);
     })().finally(() => { manualListRefresh = undefined; });
   }
-  await manualListRefresh;
-  respond(response, 200, publicState());
+  const refreshError = await manualListRefresh;
+  respond(response, 200, { ...publicState(), ...(refreshError ? { refreshError } : {}) });
 }
 
 async function syncHomeAssistantList(client, listId, entity, job, forceRefresh) {
   const shared = listId === sharedSync;
   const readSnapshot = () => shared ? client.sharedItems(entity) : client.items(entity);
+  let refreshError;
   try {
     if (forceRefresh || (shared && !job && keepSyncMinutes && Date.now() >= nextKeepRefresh)) {
       if (shared) nextKeepRefresh = Date.now() + keepSyncMinutes * 60_000;
-      await client.refresh(entity);
+      try {
+        await client.refresh(entity);
+      } catch (error) {
+        refreshError = error.message;
+      }
     }
     if (!shared && !state.haLayout && Object.keys(state.haBindings).length === 1 && Date.now() >= nextSharedDetection) {
       nextSharedDetection = Date.now() + 60_000;
@@ -432,7 +449,7 @@ async function syncHomeAssistantList(client, listId, entity, job, forceRefresh) 
           delete next.haErrors[listId];
           return {};
         });
-        return;
+        return refreshError;
       }
     }
     let snapshot;
@@ -474,15 +491,17 @@ async function syncHomeAssistantList(client, listId, entity, job, forceRefresh) 
         archiveStore(next, next.lists.find(list => list.id === job.listId), false);
       }
       const changed = replaceSnapshot(next, listId, snapshot, addedUid, job?.item);
-      const hadError = Boolean(next.haErrors[listId]);
-      delete next.haErrors[listId];
+      const errorChanged = next.haErrors[listId] !== refreshError;
+      if (refreshError) next.haErrors[listId] = refreshError;
+      else delete next.haErrors[listId];
       if (job) next.haQueue = next.haQueue.filter(entry => entry.id !== job.id);
       if (addedUid) {
         for (const pending of next.haQueue) if (pending.itemId === job.id) pending.uid = addedUid;
       }
-      return { changed: changed || hadError || Boolean(job) };
+      return { changed: changed || errorChanged || Boolean(job) };
     });
     if (job) refreshAfterChange.add(listId);
+    return refreshError;
   } catch (error) {
     await mutate(next => {
       if (!job) {

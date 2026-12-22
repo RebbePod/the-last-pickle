@@ -773,8 +773,12 @@ $('refresh-lists').addEventListener('click', async event => {
   status.hidden = false;
   status.textContent = 'Refreshing lists…';
   try {
-    applyState(await request('/api/lists/refresh', { method: 'POST', body: {}, timeout: 55_000 }));
-    status.textContent = 'Lists refreshed.';
+    const data = await request('/api/lists/refresh', { method: 'POST', body: {}, timeout: 55_000 });
+    applyState(data);
+    const pending = data.homeAssistant?.pending || 0;
+    status.textContent = data.refreshError || (pending
+      ? `Lists refreshed. ${pending} ${pending === 1 ? 'change still pending' : 'changes still pending'}.`
+      : 'Lists refreshed.');
   } catch (error) {
     status.textContent = error.message;
   } finally {
