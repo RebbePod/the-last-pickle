@@ -5,7 +5,7 @@ import { drawFrame, drawPhoto, jpegFrame, readBarcode, readLabel, spokenName } f
 import { brandWords, combineScan, defaultRoutes, parseRoutes, storeWebsite } from './scan-rules.js';
 import { appUrl } from './paths.js';
 
-const icons = import.meta.glob('/node_modules/lucide-static/icons/{barcode,camera,check,chevron-down,external-link,flashlight,image,image-up,keyboard,list-checks,mic,plus,refresh-cw,scan-line,scan-text,settings-2,shopping-basket,store,trash-2,video-off,x}.svg', {
+const icons = import.meta.glob('/node_modules/lucide-static/icons/{barcode,camera,check,chevron-down,external-link,flashlight,image,image-up,keyboard,list-checks,mic,plus,refresh-cw,scan-line,scan-text,settings-2,shopping-basket,store,trash-2,video-off,volume-2,volume-x,x}.svg', {
   eager: true, query: '?raw', import: 'default',
 });
 const icon = name => icons[`/node_modules/lucide-static/icons/${name}.svg`] || '';
@@ -37,7 +37,7 @@ const query = new URLSearchParams(location.search);
 const embedded = query.get('embed') === '1';
 
 function readSettings() {
-  const defaults = { ding: true, speak: false, voice: false, awake: true, flashlight: false, autoCamera: true };
+  const defaults = { ding: true, speak: false, voice: false, awake: true, flashlight: false, autoCamera: true, theme: 'system' };
   try {
     const current = localStorage.getItem('pantry.preferences');
     if (current) return { ...defaults, ...JSON.parse(current) };
@@ -83,6 +83,42 @@ function saveSettings() {
   catch { /* Some browser privacy modes disallow persistent settings. */ }
 }
 
+const preferredTheme = matchMedia('(prefers-color-scheme: dark)');
+function applyTheme() {
+  const dark = settings.theme === 'dark' || (settings.theme === 'system' && preferredTheme.matches);
+  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  document.querySelector('meta[name="theme-color"]').content = dark ? '#111b16' : '#f4f6f3';
+}
+
+function createDetailPicker(prefix) {
+  const picker = $(`${prefix}-detail`);
+  const custom = $(`${prefix}-custom-detail`);
+  picker.replaceChildren(
+    new Option('Details', ''),
+    ...['×2', '×3', '×4', '×6', 'Small', 'Medium', 'Large'].map(value => new Option(value, value)),
+    new Option('Custom…', 'custom'),
+  );
+  const update = () => { custom.hidden = custom.disabled = picker.value !== 'custom' || picker.disabled; };
+  picker.addEventListener('change', () => {
+    update();
+    if (!custom.hidden) custom.focus();
+  });
+  return {
+    value: () => picker.value === 'custom' ? custom.value : picker.value,
+    reset() {
+      picker.value = '';
+      custom.value = '';
+      update();
+    },
+    setDisabled(disabled) {
+      picker.disabled = disabled;
+      update();
+    },
+  };
+}
+
+const itemDetails = createDetailPicker('item');
+const quickDetails = createDetailPicker('quick');
 
 function prepareChime() {
   if (!settings.ding) return;
@@ -240,6 +276,7 @@ function renderLists() {
   if (website) $('store-website').href = website;
   destinations.disabled = !selected;
   for (const control of [$('quick-name'), $('quick-add')]) control.disabled = !selected || Boolean(activeList?.deleting);
+  quickDetails.setDisabled(!selected || Boolean(activeList?.deleting));
   $('item-count').textContent = `${pending.length} ${pending.length === 1 ? 'item' : 'items'}`;
   $('items').replaceChildren(...pending.map(itemRow));
   if (pending.length === 0) {
@@ -321,7 +358,7 @@ async function removeItem(id, message, restore) {
   try {
     const data = await request(`/api/items/${id}`, { method: 'DELETE', body: {} });
     applyState(data.state);
-    showToast(message, { action: restore ? () => addItem(restore.name, restore.source, { ...restore, playChime: false }).catch(error => showToast(error.message, { error: true })) : undefined });
+    showToast(message, { action: restore ? () => addItem(restore.baseName || restore.name, restore.source, { ...restore, playChime: false }).catch(error => showToast(error.message, { error: true })) : undefined });
     hint();
   } catch (error) {
     showToast(error.message, { error: true });
@@ -329,9 +366,9 @@ async function removeItem(id, message, restore) {
 }
 
 
-async function addItem(name, source, { code, brand, routeBrand, listId = selected, playChime = true } = {}) {
+async function addItem(name, source, { code, brand, detail, routeBrand, listId = selected, playChime = true } = {}) {
   if (!name.trim()) throw new Error('Enter an item name.');
-  const data = await request('/api/items', { method: 'POST', body: { name, listId, source, code, brand, routeBrand } });
+  const data = await request('/api/items', { method: 'POST', body: { name, detail, listId, source, code, brand, routeBrand } });
   applyState(data.state);
   const list = state.lists.find(entry => entry.id === data.item.listId);
   if (data.duplicate) {
@@ -355,6 +392,14 @@ function selectList(id) {
   renderLists();
 }
 
+function positionEntryDialog() {
+  const dialog = $('item-dialog');
+  const viewport = window.visualViewport;
+  if (!dialog.open || !viewport) return;
+  const offset = Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop);
+  dialog.style.setProperty('--keyboard-offset', `${offset}px`);
+  dialog.style.setProperty('--entry-height', `${viewport.height}px`);
+}
 
 function openItem({ source = 'manual', name = '', code, brand, route, description, suggestions = [], listId = selected, jpeg } = {}) {
   if (route && state.archivedStores?.some(name => brandWords(name) === brandWords(route.store))) route = undefined;
@@ -368,7 +413,7 @@ function openItem({ source = 'manual', name = '', code, brand, route, descriptio
   if (route && !routedList) destination.prepend(new Option(route.store, 'brand-route'));
   destination.value = route ? routedList?.id || 'brand-route' : listId;
   itemDraft = { source, code, brand, route, listId, playChime: !name && !suggestions.length };
-  $('item-title').textContent = jpeg || code ? 'Add scan' : 'Add item';
+  $('item-title').textContent = source === 'voice' ? 'Confirm item' : jpeg || code ? 'Add scan' : 'Add item';
   $('item-description').textContent = description || '';
   $('item-description').hidden = !description;
   $('item-route').hidden = !route;
@@ -377,7 +422,9 @@ function openItem({ source = 'manual', name = '', code, brand, route, descriptio
   const photo = $('item-photo');
   photo.hidden = !jpeg;
   if (jpeg) photo.src = URL.createObjectURL(jpeg);
-  $('item-name').value = name.slice(0, 120);
+  const input = $('item-name');
+  input.value = name.slice(0, 120);
+  itemDetails.reset();
   const suggestionList = $('item-suggestions');
   suggestionList.hidden = suggestions.length === 0;
   suggestionList.replaceChildren(...suggestions.map(suggestion => {
@@ -392,8 +439,8 @@ function openItem({ source = 'manual', name = '', code, brand, route, descriptio
     return button;
   }));
   $('item-dialog').showModal();
-  if (jpeg && name) $('item-submit').focus({ preventScroll: true });
-  if (source === 'manual') $('item-name').focus({ preventScroll: true });
+  input.focus({ preventScroll: true });
+  positionEntryDialog();
 }
 
 function updateSuggestionSelection() {
@@ -408,7 +455,6 @@ function syncPage() {
   const previous = document.body.dataset.page;
   document.body.dataset.page = page;
   $('station-panel').hidden = page === 'lists';
-  document.querySelector('meta[name="theme-color"]').content = page === 'station' ? '#111b16' : '#f4f6f3';
   document.querySelectorAll('.top-nav a').forEach(link => {
     if (link.dataset.page === page) link.setAttribute('aria-current', 'page');
     else link.removeAttribute('aria-current');
@@ -430,7 +476,17 @@ function updateScanner() {
   flashlightButton.hidden = !flashlightTrack;
   flashlightButton.disabled = starting || changingFlashlight;
   flashlightButton.setAttribute('aria-pressed', flashlightOn);
+  const chime = $('toggle-chime');
+  chime.setAttribute('aria-pressed', settings.ding);
+  chime.title = settings.ding ? 'Mute confirmation chime' : 'Enable confirmation chime';
+  const chimeIcon = settings.ding ? 'volume-2' : 'volume-x';
+  if (chime.dataset.icon !== chimeIcon) {
+    chime.dataset.icon = chimeIcon;
+    chime.innerHTML = icon(chimeIcon);
+    chime.querySelector('svg')?.setAttribute('aria-hidden', 'true');
+  }
   $('voice-mode').hidden = !settings.voice;
+  $('voice-mode').disabled = working;
   $('voice-mode').setAttribute('aria-pressed', Boolean(recognition));
   const action = $('camera-action');
   action.disabled = starting || working;
@@ -565,10 +621,10 @@ async function scanFrame() {
   const activeStream = stream;
   if (!activeStream) return;
   try {
-    if (video.readyState < 2 || working || !selected || connection !== 'online'
+    if (video.readyState < 2 || working || recognition || !selected || connection !== 'online'
       || document.hidden || document.querySelector('dialog[open]')) return;
     const code = await readBarcode(drawFrame(video, scanTarget, canvas, 720));
-    if (stream !== activeStream || working || document.querySelector('dialog[open]')) return;
+    if (stream !== activeStream || working || recognition || document.querySelector('dialog[open]')) return;
     if (!code) {
       if (performance.now() - lastSeen > 1400) heldCode = undefined;
       return;
@@ -683,19 +739,16 @@ function startVoice() {
   session.continuous = false;
   session.interimResults = false;
   recognition = session;
-  session.onresult = async event => {
+  session.onresult = event => {
     if (recognition !== session) return;
     const name = spokenName(event.results[0][0].transcript);
     if (!name) {
       hint('I did not catch the item name. Try again.');
       return;
     }
-    try {
-      await addItem(name, 'voice', { listId });
-    } catch (error) {
-      hint();
-      showToast(error.message, { error: true });
-    }
+    stopVoice();
+    hint();
+    if (!document.querySelector('dialog[open]')) openItem({ name, source: 'voice', listId });
   };
   session.onerror = event => {
     if (recognition !== session) return;
@@ -727,7 +780,7 @@ function toggleVoice() {
     hint();
     return;
   }
-  stopCamera();
+  if (working || document.querySelector('dialog[open]')) return;
   startVoice();
 }
 
@@ -750,6 +803,7 @@ $('item-form').addEventListener('submit', event => {
     const choice = $('item-destination').value;
     await addItem($('item-name').value, draft.source, {
       ...draft,
+      detail: itemDetails.value(),
       listId: choice === 'brand-route' ? draft.listId : choice,
       routeBrand: choice === 'brand-route' ? draft.route.brand : undefined,
     });
@@ -760,9 +814,13 @@ $('quick-form').addEventListener('submit', event => {
   event.preventDefault();
   const input = $('quick-name');
   const name = input.value;
+  const detail = quickDetails.value();
   void submitWith($('quick-add'), async () => {
-    await addItem(name, 'manual');
-    if (input.value === name) input.value = '';
+    await addItem(name, 'manual', { detail });
+    if (input.value === name && quickDetails.value() === detail) {
+      input.value = '';
+      quickDetails.reset();
+    }
   });
 });
 $('list-form').addEventListener('submit', event => {
@@ -831,6 +889,7 @@ $('type-item').addEventListener('click', () => openItem());
 $('item-name').addEventListener('input', updateSuggestionSelection);
 
 $('voice-mode').addEventListener('click', toggleVoice);
+$('toggle-chime').addEventListener('click', () => setConfirmationChime(!settings.ding));
 flashlightButton.addEventListener('click', () => void setFlashlight(!flashlightOn));
 $('stop-camera').addEventListener('click', () => {
   stopCamera();
@@ -867,10 +926,14 @@ $('photo-input').addEventListener('change', event => {
   });
 });
 $('item-dialog').addEventListener('close', () => {
+  $('item-dialog').style.removeProperty('--keyboard-offset');
+  $('item-dialog').style.removeProperty('--entry-height');
   const photo = $('item-photo');
   if (photo.hasAttribute('src')) URL.revokeObjectURL(photo.src);
   photo.removeAttribute('src');
 });
+window.visualViewport?.addEventListener('resize', positionEntryDialog);
+window.visualViewport?.addEventListener('scroll', positionEntryDialog);
 $('open-settings').addEventListener('click', () => {
   $('brand-rules').value = state.routes.map(rule =>
     `${rule.brand} = ${rule.store}${rule.website ? ' | ' + rule.website : ''}`).join('\n');
@@ -892,8 +955,18 @@ $('settings-dialog').addEventListener('close', () => {
   $('home-assistant-token').value = '';
   maybeStartCamera();
 });
+function setConfirmationChime(enabled) {
+  settings.ding = enabled;
+  $('ding-feedback').checked = enabled;
+  if (enabled) prepareChime();
+  saveSettings();
+  updateScanner();
+}
+
+$('ding-feedback').checked = settings.ding;
+$('ding-feedback').addEventListener('change', event => setConfirmationChime(event.currentTarget.checked));
 for (const [id, preference] of Object.entries({
-  'ding-feedback': 'ding', 'voice-input': 'voice', 'spoken-feedback': 'speak', 'keep-awake': 'awake',
+  'voice-input': 'voice', 'spoken-feedback': 'speak', 'keep-awake': 'awake',
   'flashlight-default': 'flashlight', 'camera-auto': 'autoCamera',
 })) {
   const control = $(id);
@@ -901,13 +974,21 @@ for (const [id, preference] of Object.entries({
   control.addEventListener('change', () => {
     settings[preference] = control.checked;
     if (preference === 'voice' && !control.checked) stopVoice();
-    if (preference === 'ding' && control.checked) prepareChime();
     if (preference === 'autoCamera' && control.checked) autoCameraAttempted = false;
     saveSettings();
     updateScanner();
     void keepAwake();
   });
 }
+const themeControl = $('app-theme');
+themeControl.value = settings.theme;
+themeControl.addEventListener('change', () => {
+  settings.theme = themeControl.value;
+  applyTheme();
+  saveSettings();
+});
+preferredTheme.addEventListener('change', applyTheme);
+applyTheme();
 $('routes-form').addEventListener('submit', event => {
   event.preventDefault();
   void submitWith($('save-routes'), async () => {

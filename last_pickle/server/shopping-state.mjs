@@ -67,6 +67,7 @@ function formatSnapshot(remoteItems, previous, listId, identity, addedUid, added
       id: existing?.id || createHash('sha256').update(JSON.stringify([...identity, remote.uid])).digest('hex'),
       listId, uid: remote.uid, name: remote.summary, checked: remote.status === 'completed',
       source: existing?.source || 'home-assistant', ...(existing?.code ? { code: existing.code } : {}),
+      ...(existing?.detail && existing.name === remote.summary ? { baseName: existing.baseName, detail: existing.detail } : {}),
     };
   });
 }

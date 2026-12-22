@@ -1,3 +1,9 @@
+# 0.1.13
+
+- Share one System, Light, or Dark theme across Scan and Lists. Move Settings to the bottom bar and add a quick chime toggle beside photo upload.
+- Append an optional quantity, size, or custom detail to a list item.
+- Review and edit voice entries before adding them. Focus the name field when the entry sheet opens.
+
 # 0.1.12
 
 - Open to a full-screen scanner on phones. Start the camera automatically after permission is granted, and select the destination store on the Scan screen.

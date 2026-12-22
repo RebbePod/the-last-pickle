@@ -84,6 +84,14 @@ test('shared lists deduplicate simultaneous scans and remember barcode names aft
     assert.equal(persisted.items.find(entry => entry.id === item.id).checked, true);
     const remembered = await (await afterRestart(`/api/products/${body.code}`)).json();
     assert.deepEqual(remembered, { name: 'Oat milk' });
+
+    const detailed = await (await afterRestart('/api/items', { method: 'POST', body: { ...body, listId: 'costco', detail: '  ×2  ' } })).json();
+    assert.equal(detailed.item.name, 'Oat milk ×2');
+    assert.equal(detailed.duplicate, false);
+    const again = await (await afterRestart('/api/items', { method: 'POST', body: { ...body, listId: 'costco', detail: '×2' } })).json();
+    assert.equal(again.duplicate, true);
+    const lookup = await (await afterRestart(`/api/products/${body.code}`)).json();
+    assert.deepEqual(lookup, { name: 'Oat milk' });
   } finally {
     await household?.stop();
     await rm(directory, { recursive: true, force: true });

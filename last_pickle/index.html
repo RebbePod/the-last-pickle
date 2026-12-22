@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#111b16">
+  <meta name="theme-color" content="#f4f6f3">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="description" content="Scan groceries into your household shopping list.">
   <link rel="icon" href="/app-icon.png">
@@ -12,19 +12,12 @@
   <title>The Last Pickle</title>
 </head>
 <body data-page="station">
-  <header class="site-header">
-    <div class="header-inner">
-      <a class="brand" href="#station" aria-label="The Last Pickle home">
-        <span class="brand-icon" data-icon="scan-line"></span><span>The Last Pickle</span>
-      </a>
-      <nav class="top-nav" aria-label="Main navigation">
-        <a href="#station" data-page="station"><span data-icon="scan-line"></span>Scan</a>
-        <a href="#lists" data-page="lists"><span data-icon="list-checks"></span>Lists</a>
-      </nav>
-      <button class="icon-button settings-button" type="button" id="open-settings" aria-label="Settings" title="Settings" data-icon="settings-2"></button>
-      <a href="./" target="_blank" rel="noopener" class="embedded-open" aria-label="Open The Last Pickle in a new tab" data-icon="external-link" hidden></a>
-    </div>
-  </header>
+  <nav class="top-nav" aria-label="Main navigation">
+    <a href="#station" data-page="station"><span data-icon="scan-line"></span>Scan</a>
+    <a href="#lists" data-page="lists"><span data-icon="list-checks"></span>Lists</a>
+    <button type="button" id="open-settings" aria-haspopup="dialog"><span data-icon="settings-2"></span>Settings</button>
+    <a href="./" target="_blank" rel="noopener" class="embedded-open" aria-label="Open The Last Pickle in a new tab" hidden><span data-icon="external-link"></span>Open</a>
+  </nav>
 
   <main class="layout">
     <div class="station-status" id="station-status" role="status" data-state="connecting"><span class="status-dot"></span><span id="connection-text">Connecting</span></div>
@@ -50,6 +43,7 @@
             <div class="capture-controls">
               <div class="capture-side">
                 <button type="button" class="scanner-icon" id="upload-button" aria-label="Upload photo" title="Upload photo" data-icon="image-up"></button>
+                <button type="button" class="scanner-icon" id="toggle-chime" aria-label="Confirmation chime" aria-pressed="true" title="Mute confirmation chime" data-icon="volume-2"></button>
                 <input id="photo-input" type="file" accept="image/*" hidden>
               </div>
               <button type="button" id="camera-action" class="camera-action"><span data-icon="camera"></span><span id="camera-action-label">Start camera</span></button>
@@ -87,7 +81,9 @@
           </div>
           <form class="quick-form" id="quick-form">
             <input id="quick-name" aria-label="Item name" placeholder="Add an item…" autocomplete="off" maxlength="120" required disabled>
+            <select class="item-detail" id="quick-detail" aria-label="Quantity or size" disabled></select>
             <button type="submit" id="quick-add" aria-label="Add item" title="Add item" data-icon="plus" disabled></button>
+            <input class="custom-detail" id="quick-custom-detail" aria-label="Extra item detail" placeholder="e.g. 500 g" maxlength="40" disabled hidden>
           </form>
         </div>
       </section>
@@ -110,9 +106,18 @@
       </div>
       <div id="item-suggestions" class="item-suggestions" aria-label="Suggested item names" hidden></div>
       <label class="field-label" for="item-name">Item name</label>
-      <input id="item-name" placeholder="e.g. Rolled oats" autocomplete="off" maxlength="120" required>
-      <label class="field-label" for="item-destination">Add to</label>
-      <select id="item-destination"></select>
+      <input id="item-name" placeholder="e.g. Rolled oats" autocomplete="off" inputmode="text" maxlength="120" autofocus required>
+      <div class="entry-options">
+        <div>
+          <label class="field-label" for="item-destination">Add to</label>
+          <select id="item-destination"></select>
+        </div>
+        <div>
+          <label class="field-label" for="item-detail">Quantity or size</label>
+          <select class="item-detail" id="item-detail"></select>
+        </div>
+      </div>
+      <input class="custom-detail" id="item-custom-detail" aria-label="Extra item detail" placeholder="e.g. 500 g" maxlength="40" disabled hidden>
       <div class="dialog-actions">
         <button type="button" id="reject-scan" class="secondary-button" data-close>Reject</button>
         <button class="primary-button" type="submit" id="item-submit">Add item</button>
@@ -154,6 +159,14 @@
         <label class="check-setting"><span>Voice entry</span><input type="checkbox" id="voice-input"></label>
         <label class="check-setting"><span>Spoken confirmations</span><input type="checkbox" id="spoken-feedback"></label>
       </fieldset>
+      <div class="settings-section theme-setting">
+        <label for="app-theme">Theme</label>
+        <select id="app-theme">
+          <option value="system">System</option>
+          <option value="light">Light</option>
+          <option value="dark">Dark</option>
+        </select>
+      </div>
       <details class="settings-section settings-group">
         <summary>Stores</summary>
         <div class="settings-store">

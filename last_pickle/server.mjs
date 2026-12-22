@@ -481,7 +481,9 @@ const dataWrite = async (request, response, path) => {
     }
 
     if (path === '/api/items' && request.method === 'POST') {
-      const name = cleanName(body.name, 120);
+      const detail = cleanName(body.detail, 40);
+      const baseName = cleanName(body.name, 120);
+      const name = detail && baseName ? `${baseName.slice(0, 119 - detail.length).trimEnd()} ${detail}` : baseName;
       let list = next.lists.find(entry => entry.id === body.listId);
       const route = body.routeBrand && (next.routes || defaultRoutes).find(rule => brandWords(rule.brand) === brandWords(body.routeBrand));
       if (name && route && !next.archivedLists.some(entry => brandWords(entry.name) === brandWords(route.store))) {
@@ -495,19 +497,20 @@ const dataWrite = async (request, response, path) => {
       if (deletingStore(next, list.id)) throw statusError(409, 'This store is being deleted.');
       const code = typeof body.code === 'string' && validCode.test(body.code) ? body.code : null;
       const duplicate = visibleItems(next).find(item => item.listId === list.id && !item.checked
-        && (item.name.toLowerCase() === name.toLowerCase() || (code && item.code === code)));
+        && (item.name.toLowerCase() === name.toLowerCase() || (code && !detail && !item.detail && item.code === code)));
       if (duplicate) return { item: duplicate, duplicate: true, changed: false };
       const item = {
         id: randomUUID(), listId: list.id, name, checked: false,
         source: validSources.has(body.source) ? body.source : 'manual',
         ...(code ? { code } : {}),
+        ...(detail ? { baseName, detail } : {}),
       };
       const entity = bindingFor(next, list.id);
       if (entity) next.haQueue.push({ id: item.id, type: 'add', listId: list.id, entity, name, item, readyAt: Date.now() + undoWindow });
       else next.items.unshift(item);
       if (code) {
         const brand = cleanName(body.brand, 60);
-        next.catalog[code] = brand ? { name, brand } : name;
+        next.catalog[code] = brand ? { name: baseName, brand } : baseName;
       }
       return { item, duplicate: false };
     }
@@ -542,7 +545,7 @@ const dataWrite = async (request, response, path) => {
       }
       if (!body.checked && next.items.some(other => other.id !== item.id && !other.checked
         && other.listId === item.listId && (other.name.toLowerCase() === item.name.toLowerCase()
-          || (item.code && other.code === item.code)))) {
+          || (item.code && !item.detail && !other.detail && other.code === item.code)))) {
         throw statusError(409, 'This item is already on the list.');
       }
       item.checked = body.checked;
