@@ -110,31 +110,34 @@
       <div class="entry-options">
         <div>
           <label class="field-label" for="item-destination">Add to</label>
-          <select id="item-destination"></select>
+          <button type="button" class="picker-trigger" id="item-destination" aria-expanded="false" aria-controls="item-store-options"><span data-icon="store"></span><span id="item-store-value"></span><span data-icon="chevron-down"></span></button>
         </div>
         <div>
           <label class="field-label" for="item-detail">Quantity or size</label>
-          <select class="item-detail" id="item-detail"></select>
+          <button type="button" class="picker-trigger" id="item-detail" aria-expanded="false" aria-controls="item-detail-options"><span id="item-detail-value">Optional</span><span data-icon="chevron-down"></span></button>
         </div>
       </div>
+      <div class="entry-picker" id="item-store-options" role="group" aria-label="Choose a store" hidden></div>
+      <div class="entry-picker detail-options" id="item-detail-options" role="group" aria-label="Choose quantity or size" hidden></div>
       <input class="custom-detail" id="item-custom-detail" aria-label="Extra item detail" placeholder="e.g. 500 g" maxlength="40" disabled hidden>
       <div class="dialog-actions">
         <button type="button" id="reject-scan" class="secondary-button" data-close>Reject</button>
         <button class="primary-button" type="submit" id="item-submit"><span id="auto-add-countdown" aria-hidden="true" hidden></span>Add item</button>
         <span id="auto-add-help" hidden>This item will be added automatically. Edit or cancel to stop the timer.</span>
       </div>
-      <p class="field-hint" id="auto-add-status" role="status" hidden></p>
+      <p class="field-hint" id="auto-add-status" role="status"></p>
     </form>
   </dialog>
 
   <dialog id="list-dialog">
     <form id="list-form">
-      <div class="dialog-heading"><h2>New list</h2><button type="button" data-close aria-label="Close" data-icon="x"></button></div>
+      <div class="dialog-heading"><h2>New store</h2><button type="button" data-close aria-label="Close" data-icon="x"></button></div>
       <label class="field-label" for="list-name">Name</label>
-      <input id="list-name" placeholder="e.g. Farmers market" autocomplete="off" maxlength="50" required>
+      <input id="list-name" placeholder="e.g. Farmers market" autocomplete="off" maxlength="50" autofocus required>
       <label class="field-label" for="list-website">Store website <span class="optional">optional</span></label>
       <input type="url" id="list-website" placeholder="https://" maxlength="500">
-      <button class="primary-button" type="submit" id="list-submit">Create list</button>
+      <button class="primary-button" type="submit" id="list-submit">Create store</button>
+      <p class="field-hint" id="list-creation-status" role="status"></p>
     </form>
   </dialog>
 
@@ -149,9 +152,12 @@
     </form>
   </dialog>
 
-  <dialog id="settings-dialog" class="settings-dialog">
+  <dialog id="settings-dialog" class="settings-dialog" aria-labelledby="settings-title">
     <div class="dialog-inner">
-      <div class="dialog-heading"><h2>Settings</h2><button type="button" data-close aria-label="Close" data-icon="x"></button></div>
+      <div class="dialog-heading">
+        <div class="settings-identity"><img src="/app-icon.png" alt="" width="48" height="48"><div><h2 id="settings-title">The Last Pickle</h2><p id="app-version"></p></div></div>
+        <button type="button" data-close aria-label="Close settings" data-icon="x"></button>
+      </div>
       <fieldset class="settings-section scan-settings">
         <legend>Scanning</legend>
         <label class="check-setting"><span>Start camera on Scan</span><input type="checkbox" id="camera-auto"></label>

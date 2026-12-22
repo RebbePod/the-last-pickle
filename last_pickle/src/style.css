@@ -22,18 +22,18 @@
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --canvas: #111b16;
-  --paper: #18251e;
-  --ink: #edf5ee;
-  --muted: #bdcdc2;
-  --line: #364940;
-  --accent: #91cfaa;
-  --accent-deep: #b1e1c2;
-  --wash: #25382d;
-  --capture-bg: #17251eee;
-  --capture-ink: #edf5ee;
-  --capture-line: #546c5e;
-  --button-ink: #13251b;
+  --canvas: #111514;
+  --paper: #1b211f;
+  --ink: #f0f5f2;
+  --muted: #aebdb5;
+  --line: #38433e;
+  --accent: #a3dfb8;
+  --accent-deep: #c2edcf;
+  --wash: #27322e;
+  --capture-bg: #1b211fee;
+  --capture-ink: #f0f5f2;
+  --capture-line: #54645c;
+  --button-ink: #14241b;
 }
 * { box-sizing: border-box; }
 body { margin: 0; min-width: 280px; background: var(--canvas); color: var(--ink); }
@@ -209,9 +209,15 @@ dialog > form > .primary-button { width: 100%; margin-top: 13px; }
 .settings-dialog .dialog-heading { position: sticky; top: 0; z-index: 1; background: var(--paper); padding-block: 8px; }
 .station-status[data-state="online"] { display: none; }
 .station-status { width: max-content; margin-bottom: 10px; }
-#item-submit { min-height: 52px; flex: 1; }
-#auto-add-countdown { position: relative; display: grid; place-items: center; width: 24px; height: 24px; flex: none; font-size: 11px; font-variant-numeric: tabular-nums; }
-#auto-add-countdown::before { content: ""; position: absolute; inset: 0; border-radius: 50%; background: conic-gradient(currentColor calc(var(--remaining, 1) * 1turn), transparent 0); mask: radial-gradient(farthest-side, transparent calc(100% - 2px), #000 0); }
+#item-submit { position: relative; min-height: 52px; flex: 1; }
+#item-submit[data-counting]::before {
+  content: ""; position: absolute; inset: -4px; padding: 2px; border-radius: 12px; pointer-events: none;
+  background: conic-gradient(var(--accent) calc(var(--remaining, 1) * 1turn), var(--line) 0);
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask-composite: exclude;
+}
+#auto-add-countdown { position: absolute; inset-inline-end: 9px; font-size: 11px; font-variant-numeric: tabular-nums; }
+#auto-add-status { min-height: 1.5em; }
 #item-form .dialog-actions .secondary-button { min-height: 52px; }
 #item-name { font-size: 19px; font-weight: 650; }
 .scanner:not(.has-camera) .scan-target { display: none; }
@@ -261,6 +267,23 @@ dialog > form > .primary-button { width: 100%; margin-top: 13px; }
 .scanner.has-camera .scanner-bottom p:not(:empty) { width: fit-content; padding: 5px 10px; border-radius: 8px; background: var(--capture-bg); }
 #toggle-chime[aria-pressed="true"] { background: var(--capture-bg); color: var(--capture-ink); }
 .entry-options { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.entry-options > div { min-width: 0; }
+.picker-trigger { display: flex; align-items: center; text-align: left; gap: 8px; min-height: 48px; width: 100%; padding: 0 10px; border: 1px solid var(--line); border-radius: 9px; background: var(--canvas); font-size: 14px; }
+.picker-trigger svg { width: 16px; height: 16px; }
+.picker-trigger > span:last-child { margin-inline-start: auto; }
+#item-store-value, #item-detail-value { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.picker-trigger[aria-expanded="true"] { border-color: var(--accent); }
+.entry-picker { display: grid; gap: 4px; margin-top: 8px; padding: 5px; border: 1px solid var(--line); border-radius: 10px; background: var(--canvas); max-height: 185px; overflow: auto; }
+.entry-picker button { min-height: 44px; padding: 7px 10px; border-radius: 7px; text-align: left; overflow-wrap: anywhere; }
+.entry-picker button[aria-pressed="true"] { background: var(--wash); color: var(--accent-deep); font-weight: 700; }
+.entry-picker button:hover { background: var(--wash); }
+.entry-picker .add-store-option { color: var(--accent-deep); font-weight: 700; border-top: 1px solid var(--line); }
+.detail-options { display: flex; flex-wrap: wrap; }
+.detail-options button { background: var(--paper); border: 1px solid var(--line); }
+.settings-identity { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.settings-identity img { width: 48px; height: 48px; border-radius: 12px; }
+.settings-identity h2 { font-size: 23px; }
+.settings-identity p { margin-top: 3px; font-size: 12px; }
 .entry-options select, .theme-setting select { padding-inline: 9px; }
 .item-detail { appearance: auto; }
 .quick-form { flex-wrap: wrap; }

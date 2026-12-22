@@ -1,3 +1,9 @@
+# 0.1.15
+
+- Show the auto-add countdown around the entire Add item button and default to 10 seconds.
+- Open the quantity picker on the first tap. Choose or create a store from the entry sheet.
+- Refresh the dark palette and show the app icon, name, and version in Settings.
+
 # 0.1.14
 
 - Suggest names for non-barcode items held steady in the live camera. Use Gemini as a fallback when local recognition cannot name the item and Gemini is configured.

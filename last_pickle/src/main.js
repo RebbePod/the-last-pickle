@@ -4,6 +4,7 @@ import './style.css';
 import { drawFrame, drawPhoto, jpegFrame, readBarcode, readLabel, spokenName } from './capture.js';
 import { brandWords, combineScan, defaultRoutes, parseRoutes, resolveScan, storeWebsite } from './scan-rules.js';
 import { appUrl } from './paths.js';
+import { version } from '../package.json';
 import { createSteadyFrameDetector, sampleFrame } from './steady-frame.js';
 
 const icons = import.meta.glob('/node_modules/lucide-static/icons/{barcode,camera,check,chevron-down,external-link,flashlight,image,image-up,keyboard,list-checks,mic,plus,refresh-cw,scan-line,scan-text,settings-2,shopping-basket,store,trash-2,video-off,volume-2,volume-x,x}.svg', {
@@ -41,7 +42,7 @@ const query = new URLSearchParams(location.search);
 const embedded = query.get('embed') === '1';
 
 function readSettings() {
-  const defaults = { ding: true, speak: false, voice: false, awake: true, flashlight: false, autoCamera: true, theme: 'system', liveItems: true, autoAddDelay: 5 };
+  const defaults = { ding: true, speak: false, voice: false, awake: true, flashlight: false, autoCamera: true, theme: 'system', liveItems: true, autoAddDelay: 10 };
   try {
     const current = localStorage.getItem('pantry.preferences');
     if (current) return { ...defaults, ...JSON.parse(current) };
@@ -94,15 +95,17 @@ const preferredTheme = matchMedia('(prefers-color-scheme: dark)');
 function applyTheme() {
   const dark = settings.theme === 'dark' || (settings.theme === 'system' && preferredTheme.matches);
   document.documentElement.dataset.theme = dark ? 'dark' : 'light';
-  document.querySelector('meta[name="theme-color"]').content = dark ? '#111b16' : '#f4f6f3';
+  document.querySelector('meta[name="theme-color"]').content = dark ? '#111514' : '#f4f6f3';
 }
+
+const detailPresets = ['×2', '×3', '×4', '×6', 'Small', 'Medium', 'Large'];
 
 function createDetailPicker(prefix) {
   const picker = $(`${prefix}-detail`);
   const custom = $(`${prefix}-custom-detail`);
   picker.replaceChildren(
     new Option('Details', ''),
-    ...['×2', '×3', '×4', '×6', 'Small', 'Medium', 'Large'].map(value => new Option(value, value)),
+    ...detailPresets.map(value => new Option(value, value)),
     new Option('Custom…', 'custom'),
   );
   const update = () => { custom.hidden = custom.disabled = picker.value !== 'custom' || picker.disabled; };
@@ -124,8 +127,72 @@ function createDetailPicker(prefix) {
   };
 }
 
-const itemDetails = createDetailPicker('item');
 const quickDetails = createDetailPicker('quick');
+let entryDetail = '';
+let creatingEntryStore = false;
+
+function openEntryPicker(type) {
+  for (const [name, trigger, options] of [
+    ['store', 'item-destination', 'item-store-options'],
+    ['detail', 'item-detail', 'item-detail-options'],
+  ]) {
+    $(options).hidden = name !== type;
+    $(trigger).setAttribute('aria-expanded', name === type);
+  }
+}
+
+function chooseEntryDetail(detail) {
+  entryDetail = detail;
+  $('item-detail-value').textContent = detail === 'custom' ? 'Custom' : detail || 'Optional';
+  const custom = $('item-custom-detail');
+  custom.hidden = custom.disabled = detail !== 'custom';
+  for (const button of $('item-detail-options').children) {
+    button.setAttribute('aria-pressed', button.value === detail);
+  }
+  openEntryPicker();
+}
+
+for (const [value, label] of [['', 'None'], ...detailPresets.map(value => [value, value]), ['custom', 'Custom…']]) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.value = value;
+  button.textContent = label;
+  button.addEventListener('click', () => {
+    chooseEntryDetail(value);
+    (value === 'custom' ? $('item-custom-detail') : $('item-detail')).focus();
+  });
+  $('item-detail-options').append(button);
+}
+
+function renderEntryStores() {
+  if (!itemDraft) return;
+  const stores = state.lists.filter(list => !list.deleting);
+  const route = itemDraft.route;
+  if (route && !stores.some(list => brandWords(list.name) === brandWords(route.store))) {
+    stores.unshift({ id: 'brand-route', name: route.store });
+  }
+  const choice = stores.find(store => store.id === itemDraft.destination);
+  $('item-store-value').textContent = choice?.name || 'Choose store';
+  const options = stores.map(store => {
+    const row = document.createElement('button');
+    row.type = 'button';
+    row.textContent = store.name;
+    row.setAttribute('aria-pressed', store.id === choice?.id);
+    row.addEventListener('click', () => {
+      itemDraft.destination = store.id;
+      renderEntryStores();
+      openEntryPicker();
+      $('item-destination').focus();
+    });
+    return row;
+  });
+  const add = document.createElement('button');
+  add.type = 'button';
+  add.className = 'add-store-option';
+  add.textContent = '+ New store';
+  add.addEventListener('click', () => openNewStore(true));
+  $('item-store-options').replaceChildren(...options, add);
+}
 
 function prepareChime() {
   if (!settings.ding) return;
@@ -413,14 +480,14 @@ function cancelAutoAdd() {
   autoAddFrame = undefined;
   $('auto-add-countdown').hidden = true;
   $('item-submit').removeAttribute('aria-describedby');
+  $('item-submit').removeAttribute('data-counting');
 }
 
 function cancelAutoAddForEdit(event) {
   if (autoAddFrame === undefined || event.target.closest('#item-submit, [data-close]')) return;
   cancelAutoAdd();
   const status = $('auto-add-status');
-  status.hidden = false;
-  status.textContent = 'Auto-add canceled. Tap Add item when ready.';
+  status.textContent = 'Auto-add paused.';
 }
 
 function startAutoAdd() {
@@ -430,6 +497,7 @@ function startAutoAdd() {
   const form = $('item-form');
   const submit = $('item-submit');
   indicator.hidden = false;
+  submit.dataset.counting = '';
   submit.setAttribute('aria-describedby', 'auto-add-help');
   function tick(now) {
     if (!$('item-dialog').open || document.hidden || submit.disabled) {
@@ -438,7 +506,7 @@ function startAutoAdd() {
     }
     const remaining = Math.max(0, end - now);
     indicator.textContent = Math.ceil(remaining / 1000);
-    indicator.style.setProperty('--remaining', remaining / duration);
+    submit.style.setProperty('--remaining', remaining / duration);
     if (remaining > 0) autoAddFrame = requestAnimationFrame(tick);
     else {
       cancelAutoAdd();
@@ -454,12 +522,10 @@ function openItem({ source = 'manual', name = '', code, brand, route, descriptio
     showToast('Wait for your shopping list to load.', { error: true });
     return;
   }
-  const destination = $('item-destination');
-  destination.replaceChildren(...state.lists.map(list => new Option(list.name, list.id)));
   const routedList = route && state.lists.find(list => brandWords(list.name) === brandWords(route.store));
-  if (route && !routedList) destination.prepend(new Option(route.store, 'brand-route'));
-  destination.value = route ? routedList?.id || 'brand-route' : listId;
-  itemDraft = { source, code, brand, route, listId, playChime: !name && !suggestions.length };
+  itemDraft = { source, code, brand, route, listId,
+    destination: route ? routedList?.id || 'brand-route' : listId, playChime: !name && !suggestions.length };
+  renderEntryStores();
   $('item-title').textContent = source === 'voice' ? 'Confirm item' : jpeg || code ? 'Add scan' : 'Add item';
   $('item-description').textContent = description || '';
   $('item-description').hidden = !description;
@@ -470,7 +536,6 @@ function openItem({ source = 'manual', name = '', code, brand, route, descriptio
   photo.hidden = !jpeg;
   if (jpeg) photo.src = URL.createObjectURL(jpeg);
   const input = $('item-name');
-  $('auto-add-status').hidden = true;
   $('auto-add-status').textContent = '';
   const autoAdd = Boolean((jpeg || source === 'voice') && name && settings.autoAddDelay > 0);
   const focusSubmit = live || (autoAdd && source !== 'voice');
@@ -478,7 +543,8 @@ function openItem({ source = 'manual', name = '', code, brand, route, descriptio
   input.autofocus = !focusSubmit;
   $('item-submit').autofocus = focusSubmit;
   input.value = name.slice(0, 120);
-  itemDetails.reset();
+  $('item-custom-detail').value = '';
+  chooseEntryDetail('');
   const suggestionList = $('item-suggestions');
   suggestionList.hidden = suggestions.length === 0;
   suggestionList.replaceChildren(...suggestions.map(suggestion => {
@@ -878,16 +944,23 @@ $('item-form').addEventListener('submit', event => {
   cancelAutoAdd();
   const draft = itemDraft;
   void submitWith($('item-submit'), async () => {
-    const choice = $('item-destination').value;
+    const choice = draft.destination;
     await addItem($('item-name').value, draft.source, {
       ...draft,
-      detail: itemDetails.value(),
+      detail: entryDetail === 'custom' ? $('item-custom-detail').value : entryDetail,
       listId: choice === 'brand-route' ? draft.listId : choice,
       routeBrand: choice === 'brand-route' ? draft.route.brand : undefined,
     });
     $('item-dialog').close();
   });
 });
+for (const [id, type] of [['item-destination', 'store'], ['item-detail', 'detail']]) {
+  $(id).addEventListener('click', event => {
+    cancelAutoAddForEdit(event);
+    if (type === 'store') renderEntryStores();
+    openEntryPicker($(id).getAttribute('aria-expanded') === 'true' ? undefined : type);
+  });
+}
 for (const event of ['pointerdown', 'keydown', 'input', 'change', 'focusin', 'compositionstart']) {
   $('item-form').addEventListener(event, cancelAutoAddForEdit);
 }
@@ -906,19 +979,34 @@ $('quick-form').addEventListener('submit', event => {
 });
 $('list-form').addEventListener('submit', event => {
   event.preventDefault();
+  const draft = creatingEntryStore ? itemDraft : undefined;
   void submitWith($('list-submit'), async () => {
-    const data = await request('/api/lists', { method: 'POST', body: { name: $('list-name').value, website: $('list-website').value } });
+    let data;
+    try {
+      data = await request('/api/lists', { method: 'POST', body: { name: $('list-name').value, website: $('list-website').value } });
+    } catch (error) {
+      $('list-creation-status').textContent = error.message;
+      return;
+    }
     applyState(data.state);
-    selectList(data.list.id);
+    if (draft && itemDraft === draft) {
+      draft.destination = data.list.id;
+      renderEntryStores();
+      openEntryPicker();
+    } else if (!draft) selectList(data.list.id);
     $('list-dialog').close();
-    showToast(`${data.restored ? 'Restored' : 'Created'} ${data.list.name}.`);
+    if (draft && itemDraft === draft) $('item-destination').focus();
+    else showToast(`${data.restored ? 'Restored' : 'Created'} ${data.list.name}.`);
   });
 });
-$('new-list').addEventListener('click', () => {
+function openNewStore(fromEntry = false) {
+  creatingEntryStore = fromEntry;
   $('list-name').value = '';
   $('list-website').value = '';
+  $('list-creation-status').textContent = '';
   $('list-dialog').showModal();
-});
+}
+$('new-list').addEventListener('click', () => openNewStore());
 async function refreshConnectedLists(initial = false) {
   const button = $('refresh-lists');
   if (button.getAttribute('aria-busy') === 'true') return;
@@ -1066,6 +1154,7 @@ for (const [id, preference] of Object.entries({
   });
 }
 const themeControl = $('app-theme');
+$('app-version').textContent = `Version ${version}`;
 const delayControl = $('auto-add-delay');
 delayControl.value = String(settings.autoAddDelay);
 delayControl.addEventListener('change', () => {
