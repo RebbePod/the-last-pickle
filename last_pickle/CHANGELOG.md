@@ -1,3 +1,7 @@
+# 0.1.9
+
+- Refresh all connected checklists when opening the app so existing Keep store sections are discovered from a fresh snapshot.
+
 # 0.1.8
 
 - **Refresh lists** now retries pending writes that have finished their Undo window and reports writes that are still pending.

@@ -353,6 +353,7 @@ let updatingHomeAssistant = false;
 let nextSharedDetection = 0;
 let nextKeepRefresh = 0;
 let manualListRefresh;
+let lastInitialRefresh = 0;
 
 function syncTargets() {
   return state.sharedEntity ? [[sharedSync, state.sharedEntity]]
@@ -401,7 +402,10 @@ function syncHomeAssistant() {
 }
 
 async function refreshLists(request, response) {
-  await readJson(request);
+  const { initial } = await readJson(request);
+  if (initial === true && !manualListRefresh && Date.now() - lastInitialRefresh < pollInterval) {
+    return respond(response, 200, publicState());
+  }
   if (!manualListRefresh) {
     manualListRefresh = (async () => {
       const started = Date.now();
@@ -409,7 +413,9 @@ async function refreshLists(request, response) {
       await Promise.all(syncingLists.values());
       if (updatingHomeAssistant) throw statusError(409, 'The Home Assistant connection is being updated. Try again shortly.');
       if (!homeAssistant) return;
+      if (initial === true) nextSharedDetection = 0;
       const results = await Promise.all(syncTargets().map(([id, entity]) => startListSync(id, entity, undefined, true)));
+      if (!results.some(Boolean)) lastInitialRefresh = Date.now();
       const writes = await Promise.all(syncTargets().map(async ([id, entity]) => {
         let error;
         for (let job = nextSyncJob(id, eligible); job && Date.now() - started < 28_000; job = nextSyncJob(id, eligible)) {
@@ -601,6 +607,7 @@ async function updateHomeAssistant(request, response) {
     homeAssistant = nextClient;
     nextSharedDetection = 0;
     nextKeepRefresh = 0;
+    lastInitialRefresh = 0;
     nextPoll.clear();
     refreshAfterChange.clear();
     return respond(response, 200, publicState());

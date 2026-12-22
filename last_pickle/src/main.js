@@ -193,6 +193,8 @@ function openLogin() {
   if (!$('login-dialog').open) $('login-dialog').showModal();
 }
 
+let openedConnectedLists = false;
+
 function applyState(next) {
   if (next.revision < state.revision) return;
   state = { ...next, routes: next.routes || defaultRoutes };
@@ -204,6 +206,11 @@ function applyState(next) {
   renderGeminiSettings();
   renderHomeAssistantSettings();
   renderLists();
+  const linked = state.homeAssistant?.sharedEntity || Object.keys(state.homeAssistant?.bindings || {}).length;
+  if (linked && !openedConnectedLists) {
+    openedConnectedLists = true;
+    void refreshConnectedLists(true);
+  }
 }
 
 async function refresh() {
@@ -764,16 +771,16 @@ $('new-list').addEventListener('click', () => {
   $('list-website').value = '';
   $('list-dialog').showModal();
 });
-$('refresh-lists').addEventListener('click', async event => {
-  const button = event.currentTarget;
-  if (button.disabled) return;
+async function refreshConnectedLists(initial = false) {
+  const button = $('refresh-lists');
+  if (button.getAttribute('aria-busy') === 'true') return;
   const status = $('list-refresh-status');
   button.disabled = true;
   button.setAttribute('aria-busy', 'true');
   status.hidden = false;
   status.textContent = 'Refreshing lists…';
   try {
-    const data = await request('/api/lists/refresh', { method: 'POST', body: {}, timeout: 55_000 });
+    const data = await request('/api/lists/refresh', { method: 'POST', body: { initial }, timeout: 55_000 });
     applyState(data);
     const pending = data.homeAssistant?.pending || 0;
     status.textContent = data.refreshError || (pending
@@ -785,7 +792,8 @@ $('refresh-lists').addEventListener('click', async event => {
     button.removeAttribute('aria-busy');
     button.disabled = !selected;
   }
-});
+}
+$('refresh-lists').addEventListener('click', () => void refreshConnectedLists());
 $('remove-list').addEventListener('click', () => {
   const list = state.lists.find(entry => entry.id === selected);
   if (!list || list.deleting) return;

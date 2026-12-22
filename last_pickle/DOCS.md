@@ -19,7 +19,7 @@ In a shared checklist, a top-level heading with indented items appears as a stor
 
 Change `keep_sync_interval_minutes` under **Settings → Apps → The Last Pickle → Configuration** to set how often the app requests updates for the shared checklist. The default is **1 minute**, and **0** uses the Google Keep Sync integration's own polling schedule. This setting governs incoming changes from Keep. New items still sync after the Undo window, and check-offs and removals are sent separately. Standalone installations can set `PANTRY_KEEP_SYNC_MINUTES`.
 
-Select **Refresh lists** beside the store picker to pull changes for all connected lists immediately and retry queued changes. The app reports any changes still waiting and also refreshes after sending a change to Home Assistant. New items remain queued until their Undo window ends.
+Opening the app refreshes every connected checklist and discovers store sections from the latest Keep data. Select **Refresh lists** beside the store picker to repeat the check and retry queued changes. The app reports any changes still waiting and also refreshes after sending a change to Home Assistant. New items remain queued until their Undo window ends. A separate Keep checklist must be selected in Google Keep Sync and connected in The Last Pickle to appear in the app.
 
 When removing a store from a shared checklist, **Remove from app only** keeps the Keep heading and its items. **Delete from Keep** removes that heading and its indented items from Keep. The app keeps the other store sections and ungrouped items.
 
