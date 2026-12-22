@@ -1,3 +1,8 @@
+# 0.1.14
+
+- Suggest names for non-barcode items held steady in the live camera. Use Gemini as a fallback when local recognition cannot name the item and Gemini is configured.
+- Auto-add named scans and voice entries after a configurable delay. Editing cancels the countdown. Undo remains available after adding.
+
 # 0.1.13
 
 - Share one System, Light, or Dark theme across Scan and Lists. Move Settings to the bottom bar and add a quick chime toggle beside photo upload.

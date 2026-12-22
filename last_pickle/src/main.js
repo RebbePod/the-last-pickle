@@ -2,8 +2,9 @@ import '@fontsource-variable/bricolage-grotesque';
 import '@fontsource-variable/inter';
 import './style.css';
 import { drawFrame, drawPhoto, jpegFrame, readBarcode, readLabel, spokenName } from './capture.js';
-import { brandWords, combineScan, defaultRoutes, parseRoutes, storeWebsite } from './scan-rules.js';
+import { brandWords, combineScan, defaultRoutes, parseRoutes, resolveScan, storeWebsite } from './scan-rules.js';
 import { appUrl } from './paths.js';
+import { createSteadyFrameDetector, sampleFrame } from './steady-frame.js';
 
 const icons = import.meta.glob('/node_modules/lucide-static/icons/{barcode,camera,check,chevron-down,external-link,flashlight,image,image-up,keyboard,list-checks,mic,plus,refresh-cw,scan-line,scan-text,settings-2,shopping-basket,store,trash-2,video-off,volume-2,volume-x,x}.svg', {
   eager: true, query: '?raw', import: 'default',
@@ -23,6 +24,9 @@ const flashlightButton = $('flashlight');
 const scanner = $('scanner');
 const scanTarget = scanner.querySelector('.scan-target');
 const canvas = document.createElement('canvas');
+const frameSample = document.createElement('canvas');
+frameSample.width = frameSample.height = 16;
+const steadyFrame = createSteadyFrameDetector();
 const sources = {
   barcode: { icon: 'barcode', name: 'Barcode' },
   label: { icon: 'scan-text', name: 'Label' },
@@ -37,7 +41,7 @@ const query = new URLSearchParams(location.search);
 const embedded = query.get('embed') === '1';
 
 function readSettings() {
-  const defaults = { ding: true, speak: false, voice: false, awake: true, flashlight: false, autoCamera: true, theme: 'system' };
+  const defaults = { ding: true, speak: false, voice: false, awake: true, flashlight: false, autoCamera: true, theme: 'system', liveItems: true, autoAddDelay: 5 };
   try {
     const current = localStorage.getItem('pantry.preferences');
     if (current) return { ...defaults, ...JSON.parse(current) };
@@ -60,6 +64,7 @@ let destinationOptionsKey = '';
 let haStoresRenderKey = '';
 let purchasedExpanded;
 let itemDraft;
+let autoAddFrame;
 let toastTimer;
 let feedbackTimer;
 let undo;
@@ -77,6 +82,8 @@ let wakeLock;
 let scanTimer;
 let heldCode;
 let lastSeen = 0;
+let lastLiveGemini = -Infinity;
+const liveGeminiInterval = 12_000;
 
 function saveSettings() {
   try { localStorage.setItem('pantry.preferences', JSON.stringify(settings)); }
@@ -401,7 +408,47 @@ function positionEntryDialog() {
   dialog.style.setProperty('--entry-height', `${viewport.height}px`);
 }
 
-function openItem({ source = 'manual', name = '', code, brand, route, description, suggestions = [], listId = selected, jpeg } = {}) {
+function cancelAutoAdd() {
+  cancelAnimationFrame(autoAddFrame);
+  autoAddFrame = undefined;
+  $('auto-add-countdown').hidden = true;
+  $('item-submit').removeAttribute('aria-describedby');
+}
+
+function cancelAutoAddForEdit(event) {
+  if (autoAddFrame === undefined || event.target.closest('#item-submit, [data-close]')) return;
+  cancelAutoAdd();
+  const status = $('auto-add-status');
+  status.hidden = false;
+  status.textContent = 'Auto-add canceled. Tap Add item when ready.';
+}
+
+function startAutoAdd() {
+  const duration = settings.autoAddDelay * 1000;
+  const end = performance.now() + duration;
+  const indicator = $('auto-add-countdown');
+  const form = $('item-form');
+  const submit = $('item-submit');
+  indicator.hidden = false;
+  submit.setAttribute('aria-describedby', 'auto-add-help');
+  function tick(now) {
+    if (!$('item-dialog').open || document.hidden || submit.disabled) {
+      cancelAutoAdd();
+      return;
+    }
+    const remaining = Math.max(0, end - now);
+    indicator.textContent = Math.ceil(remaining / 1000);
+    indicator.style.setProperty('--remaining', remaining / duration);
+    if (remaining > 0) autoAddFrame = requestAnimationFrame(tick);
+    else {
+      cancelAutoAdd();
+      form.requestSubmit(submit);
+    }
+  }
+  tick(performance.now());
+}
+
+function openItem({ source = 'manual', name = '', code, brand, route, description, suggestions = [], listId = selected, jpeg, live = false } = {}) {
   if (route && state.archivedStores?.some(name => brandWords(name) === brandWords(route.store))) route = undefined;
   if (!listId && !route) {
     showToast('Wait for your shopping list to load.', { error: true });
@@ -423,6 +470,13 @@ function openItem({ source = 'manual', name = '', code, brand, route, descriptio
   photo.hidden = !jpeg;
   if (jpeg) photo.src = URL.createObjectURL(jpeg);
   const input = $('item-name');
+  $('auto-add-status').hidden = true;
+  $('auto-add-status').textContent = '';
+  const autoAdd = Boolean((jpeg || source === 'voice') && name && settings.autoAddDelay > 0);
+  const focusSubmit = live || (autoAdd && source !== 'voice');
+  const initialFocus = focusSubmit ? $('item-submit') : input;
+  input.autofocus = !focusSubmit;
+  $('item-submit').autofocus = focusSubmit;
   input.value = name.slice(0, 120);
   itemDetails.reset();
   const suggestionList = $('item-suggestions');
@@ -439,8 +493,9 @@ function openItem({ source = 'manual', name = '', code, brand, route, descriptio
     return button;
   }));
   $('item-dialog').showModal();
-  input.focus({ preventScroll: true });
+  initialFocus.focus({ preventScroll: true });
   positionEntryDialog();
+  if (autoAdd && !document.hidden) startAutoAdd();
 }
 
 function updateSuggestionSelection() {
@@ -608,6 +663,7 @@ function stopCamera() {
   video.srcObject = null;
   video.hidden = true;
   heldCode = undefined;
+  steadyFrame.reset();
   void keepAwake();
   updateScanner();
 }
@@ -622,16 +678,29 @@ async function scanFrame() {
   if (!activeStream) return;
   try {
     if (video.readyState < 2 || working || recognition || !selected || connection !== 'online'
-      || document.hidden || document.querySelector('dialog[open]')) return;
-    const code = await readBarcode(drawFrame(video, scanTarget, canvas, 720));
+      || document.hidden || document.querySelector('dialog[open]')) {
+      steadyFrame.pause();
+      return;
+    }
+    drawFrame(video, scanTarget, canvas, 720);
+    const code = await readBarcode(canvas);
     if (stream !== activeStream || working || recognition || document.querySelector('dialog[open]')) return;
     if (!code) {
       if (performance.now() - lastSeen > 1400) heldCode = undefined;
+      if (settings.liveItems && !heldCode && steadyFrame.observe(sampleFrame(canvas, frameSample), performance.now())) {
+        const image = drawFrame(video, scanTarget, document.createElement('canvas'), 1500);
+        await runCapture(() => scanItem(image, selected, {
+          live: true,
+          active: () => stream === activeStream && !document.hidden && settings.liveItems,
+        }));
+      }
       return;
     }
+    steadyFrame.pause();
     lastSeen = performance.now();
     if (code === heldCode) return;
     heldCode = code;
+    steadyFrame.hold(sampleFrame(canvas, frameSample));
     const image = drawFrame(video, scanTarget, document.createElement('canvas'), 1500);
     const listId = selected;
     await runCapture(() => scanItem(image, listId, { code, active: () => stream === activeStream }));
@@ -664,8 +733,8 @@ async function findProduct(code) {
 }
 
 
-async function imageEvidence(jpeg) {
-  const response = await fetch(appUrl('api/recognize'), {
+async function imageEvidence(jpeg, useGemini = false) {
+  const response = await fetch(appUrl(useGemini ? 'api/recognize?gemini=1' : 'api/recognize'), {
     method: 'POST', headers: { 'Content-Type': 'image/jpeg' }, body: jpeg, signal: AbortSignal.timeout(30000),
   });
   const result = await response.json().catch(() => ({}));
@@ -674,7 +743,7 @@ async function imageEvidence(jpeg) {
   return result;
 }
 
-async function scanItem(image, listId, { code, active = () => document.body.dataset.page === 'station' } = {}) {
+async function scanItem(image, listId, { code, live = false, active = () => document.body.dataset.page === 'station' } = {}) {
   hint('Checking for a barcode…');
   code ??= await readBarcode(image, true).catch(() => null);
   let product;
@@ -696,12 +765,20 @@ async function scanItem(image, listId, { code, active = () => document.body.data
   if (!active() || document.querySelector('dialog[open]')) return;
   const ocr = textResult.status === 'fulfilled' ? textResult.value : null;
   const photo = imageResult.status === 'fulfilled' ? imageResult.value : null;
-  const result = combineScan({ product, ocr, photo, routes: state.routes });
+  const mayUseGemini = ['connected', 'managed'].includes(state.gemini)
+    && (!live || performance.now() - lastLiveGemini >= liveGeminiInterval);
+  const result = await resolveScan({ product, ocr, photo, routes: state.routes }, mayUseGemini ? async () => {
+    if (live) lastLiveGemini = performance.now();
+    hint('Checking with Gemini…');
+    return imageEvidence(jpeg, true).catch(() => null);
+  } : undefined);
+  if (!active() || document.querySelector('dialog[open]')) return;
   const found = result.name || result.suggestions.length;
   const description = found ? '' : code ? 'Barcode not found' : 'No match';
   hint();
+  if (live && !found) return;
   if (found) ding();
-  openItem({ ...result, description, code, listId, jpeg });
+  openItem({ ...result, description, code, listId, jpeg, live });
 }
 
 async function runCapture(capture) {
@@ -798,6 +875,7 @@ async function submitWith(button, action) {
 
 $('item-form').addEventListener('submit', event => {
   event.preventDefault();
+  cancelAutoAdd();
   const draft = itemDraft;
   void submitWith($('item-submit'), async () => {
     const choice = $('item-destination').value;
@@ -810,6 +888,9 @@ $('item-form').addEventListener('submit', event => {
     $('item-dialog').close();
   });
 });
+for (const event of ['pointerdown', 'keydown', 'input', 'change', 'focusin', 'compositionstart']) {
+  $('item-form').addEventListener(event, cancelAutoAddForEdit);
+}
 $('quick-form').addEventListener('submit', event => {
   event.preventDefault();
   const input = $('quick-name');
@@ -901,6 +982,7 @@ $('camera-action').addEventListener('click', () => {
   if (video.readyState >= 2) {
     const activeStream = stream;
     const image = drawFrame(video, scanTarget, document.createElement('canvas'), 1500);
+    steadyFrame.hold(sampleFrame(image, frameSample));
     const listId = selected;
     void runCapture(() => scanItem(image, listId, { active: () => stream === activeStream }));
   }
@@ -926,6 +1008,8 @@ $('photo-input').addEventListener('change', event => {
   });
 });
 $('item-dialog').addEventListener('close', () => {
+  cancelAutoAdd();
+  itemDraft = undefined;
   $('item-dialog').style.removeProperty('--keyboard-offset');
   $('item-dialog').style.removeProperty('--entry-height');
   const photo = $('item-photo');
@@ -968,6 +1052,7 @@ $('ding-feedback').addEventListener('change', event => setConfirmationChime(even
 for (const [id, preference] of Object.entries({
   'voice-input': 'voice', 'spoken-feedback': 'speak', 'keep-awake': 'awake',
   'flashlight-default': 'flashlight', 'camera-auto': 'autoCamera',
+  'live-item-detection': 'liveItems',
 })) {
   const control = $(id);
   control.checked = settings[preference];
@@ -981,6 +1066,12 @@ for (const [id, preference] of Object.entries({
   });
 }
 const themeControl = $('app-theme');
+const delayControl = $('auto-add-delay');
+delayControl.value = String(settings.autoAddDelay);
+delayControl.addEventListener('change', () => {
+  settings.autoAddDelay = Number(delayControl.value);
+  saveSettings();
+});
 themeControl.value = settings.theme;
 themeControl.addEventListener('change', () => {
   settings.theme = themeControl.value;
@@ -1163,6 +1254,7 @@ window.addEventListener('pagehide', () => {
 });
 window.addEventListener('pageshow', maybeStartCamera);
 document.addEventListener('visibilitychange', () => {
+  if (document.hidden) cancelAutoAdd();
   if (document.hidden && (stream || starting)) {
     stopCamera();
     autoCameraAttempted = false;

@@ -210,6 +210,8 @@ dialog > form > .primary-button { width: 100%; margin-top: 13px; }
 .station-status[data-state="online"] { display: none; }
 .station-status { width: max-content; margin-bottom: 10px; }
 #item-submit { min-height: 52px; flex: 1; }
+#auto-add-countdown { position: relative; display: grid; place-items: center; width: 24px; height: 24px; flex: none; font-size: 11px; font-variant-numeric: tabular-nums; }
+#auto-add-countdown::before { content: ""; position: absolute; inset: 0; border-radius: 50%; background: conic-gradient(currentColor calc(var(--remaining, 1) * 1turn), transparent 0); mask: radial-gradient(farthest-side, transparent calc(100% - 2px), #000 0); }
 #item-form .dialog-actions .secondary-button { min-height: 52px; }
 #item-name { font-size: 19px; font-weight: 650; }
 .scanner:not(.has-camera) .scan-target { display: none; }

@@ -60,3 +60,11 @@ export function combineScan({ product, ocr, photo, routes }) {
     source: product?.name ? 'barcode' : clearGoogle ? 'photo' : label ? 'label' : 'photo',
   };
 }
+
+export async function resolveScan(evidence, askGemini) {
+  const local = combineScan(evidence);
+  if (local.name || !askGemini) return local;
+  const cloud = await askGemini();
+  if (!cloud?.google?.name) return local;
+  return combineScan({ ...evidence, photo: { ...evidence.photo, google: cloud.google } });
+}

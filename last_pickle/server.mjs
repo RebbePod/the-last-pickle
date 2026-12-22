@@ -600,7 +600,8 @@ const server = createServer(async (request, response) => {
       if (path === '/api/gemini' && ['PUT', 'DELETE'].includes(request.method)) return await updateGemini(request, response);
       if (path === '/api/home-assistant' && ['PUT', 'DELETE'].includes(request.method)) return await updateHomeAssistant(request, response);
       if (path === '/api/recognize' && request.method === 'POST') {
-        return respond(response, 200, await recognizePhoto(await readPhoto(request), environmentGeminiKey || websiteGeminiKey));
+        const key = url.searchParams.get('gemini') === '1' ? environmentGeminiKey || websiteGeminiKey : '';
+        return respond(response, 200, await recognizePhoto(await readPhoto(request), key));
       }
       const barcode = /^\/api\/products\/(\d{8,14})$/.exec(path)?.[1];
       if (barcode && request.method === 'GET') {

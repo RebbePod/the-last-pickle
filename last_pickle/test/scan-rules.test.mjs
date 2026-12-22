@@ -1,7 +1,22 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { combineScan, defaultRoutes, findStore, parseRoutes } from '../src/scan-rules.js';
+import { combineScan, defaultRoutes, findStore, parseRoutes, resolveScan } from '../src/scan-rules.js';
 import { geminiPhoto } from '../gemini.mjs';
+
+test('Gemini runs only when local recognition cannot name the item', async () => {
+  const evidence = { routes: defaultRoutes, photo: { suggestions: ['Apple'] } };
+  let calls = 0;
+  const ask = async () => {
+    calls++;
+    return { google: { name: 'Green apple', certainty: 'clear' } };
+  };
+  const local = await resolveScan({ ...evidence, photo: { preferred: 'Apple' } }, ask);
+  assert.equal(local.name, 'Apple');
+  assert.equal(calls, 0);
+  assert.equal((await resolveScan(evidence, ask)).name, 'Green apple');
+  assert.equal(calls, 1);
+  assert.deepEqual((await resolveScan(evidence, async () => null)).suggestions, ['Apple']);
+});
 
 test('barcode product and explicit brand take priority over OCR and appearance', () => {
   const match = combineScan({

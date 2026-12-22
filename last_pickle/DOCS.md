@@ -13,6 +13,10 @@ For a local install, copy the `last_pickle` folder into Home Assistant's `local_
 
 **Scan** starts the camera once the browser allows access. Use the store picker before scanning, or tap the keyboard or photo icon to add an item another way. Under **Settings → Scanning**, you can turn off **Start camera on Scan** or enable **Flashlight at startup**. The flashlight icon controls the light while the camera is running on supported phones.
 
+Hold an item steady to see a suggestion. Local label and image recognition run first. If they can’t name the item and Gemini is configured, the app sends one captured photo to Google. Live fallback requests are at least 12 seconds apart. You can turn off **Detect items without a barcode** in Settings.
+
+Named scans and voice entries show a countdown and auto-add after 5 seconds by default. Tap **Add item** to add immediately, edit the entry to stop the timer, or dismiss the sheet to cancel. Set **Auto-add after** in Settings to change the delay or turn it off. Added items still offer Undo.
+
 Connected stores display the open and completed items in Home Assistant. Additions, check-offs, and removals sync both ways. New items from The Last Pickle are sent after the 15-second Undo window. If you upgraded from a single connection, that connection is linked to **Groceries**. The app uses the built-in Supervisor credential and opens through Home Assistant's authenticated sidebar.
 
 In a shared checklist, a top-level heading with indented items appears as a store in the app, including sections hidden by an earlier app version. If an existing single connection already has store sections, the app detects the shared layout on upgrade. New scans go underneath the selected store heading, which the app creates when needed. Ungrouped items appear in Groceries, or in the first store if Groceries is removed. Use **Settings → Stores → +** to add a store. **Separate checklists** remains available for existing per-store connections. Switching layouts leaves items in their original checklists.
