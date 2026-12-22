@@ -7,15 +7,16 @@ test('live recognition waits for a steady item and re-arms after a sustained cha
   const first = Float32Array.of(20, 140, 65, 160);
   const second = Float32Array.of(160, 30, 150, 60);
   assert.equal(detector.observe(first, 0), false);
-  assert.equal(detector.observe(first, 800), false);
-  assert.equal(detector.observe(first, 900), true);
+  assert.equal(detector.observe(first, 599), false);
+  assert.equal(detector.observe(first, 600), true);
   detector.pause();
   assert.equal(detector.observe(first, 4000), false);
   assert.equal(detector.observe(second, 4300), false);
   assert.equal(detector.observe(first, 4600), false);
   assert.equal(detector.observe(second, 4900), false);
-  assert.equal(detector.observe(second, 5500), false);
-  assert.equal(detector.observe(second, 6400), true);
+  assert.equal(detector.observe(second, 5250), false);
+  assert.equal(detector.observe(second, 5849), false);
+  assert.equal(detector.observe(second, 5850), true);
 });
 
 test('flat or dark frames do not trigger live recognition', () => {

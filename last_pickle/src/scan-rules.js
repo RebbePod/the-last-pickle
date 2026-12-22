@@ -27,6 +27,20 @@ export function combineScan({ product, ocr, photo }) {
   };
 }
 
+export function firstLocalMatch(product, labelResult, photoResult) {
+  return new Promise(resolve => {
+    const evidence = { product };
+    let pending = 2;
+    for (const [key, task] of [['ocr', labelResult], ['photo', photoResult]]) {
+      Promise.resolve(task).catch(() => null).then(value => {
+        evidence[key] = value;
+        pending -= 1;
+        if (combineScan(evidence).name || pending === 0) resolve({ ...evidence });
+      });
+    }
+  });
+}
+
 export async function resolveScan(evidence, askGemini) {
   const local = combineScan(evidence);
   if (local.name || !askGemini) return local;

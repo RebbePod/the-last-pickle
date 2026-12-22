@@ -1,3 +1,10 @@
+# 0.1.19
+
+- Center the active store in a swipeable selector and move scanner controls below the preview. Show logos for recognized retailers.
+- Use **Focus & rescan** to retry without stopping the camera. Request autofocus when supported.
+- Show a scan result as soon as a local recognizer finds a name. Shorten the default auto-add delay to five seconds.
+- Put the camera to sleep after two idle minutes and let the phone's screen timeout take over. Tap **Wake camera** to resume.
+
 # 0.1.18
 
 - Swipe across the live camera or tap a store in the scrolling row to switch the scan destination.

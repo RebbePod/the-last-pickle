@@ -1,13 +1,13 @@
 import '@fontsource-variable/bricolage-grotesque';
 import '@fontsource-variable/inter';
 import './style.css';
-import { drawFrame, jpegFrame, readBarcode, readLabel, spokenName } from './capture.js';
-import { combineScan, resolveScan } from './scan-rules.js';
+import { drawFrame, jpegFrame, prepareLabelReader, readBarcode, readLabel, spokenName } from './capture.js';
+import { combineScan, firstLocalMatch, resolveScan } from './scan-rules.js';
 import { appUrl } from './paths.js';
 import { version } from '../package.json';
 import { createSteadyFrameDetector, sampleFrame } from './steady-frame.js';
 
-const icons = import.meta.glob('/node_modules/lucide-static/icons/{barcode,camera,check,chevron-down,external-link,flashlight,image,keyboard,list-checks,mic,pencil,plus,refresh-cw,scan-line,scan-text,settings-2,shopping-basket,store,trash-2,video-off,volume-2,volume-x,x}.svg', {
+const icons = import.meta.glob('/node_modules/lucide-static/icons/{barcode,camera,check,chevron-down,external-link,flashlight,focus,image,keyboard,list-checks,mic,pencil,plus,refresh-cw,scan-line,scan-text,settings-2,shopping-basket,store,trash-2,volume-2,volume-x,x}.svg', {
   eager: true, query: '?raw', import: 'default',
 });
 const icon = name => icons[`/node_modules/lucide-static/icons/${name}.svg`] || '';
@@ -40,12 +40,13 @@ const query = new URLSearchParams(location.search);
 const embedded = query.get('embed') === '1';
 
 function readSettings() {
-  const defaults = { ding: true, speak: false, voice: false, awake: true, flashlight: false, autoCamera: true, theme: 'system', barcodeOnly: false, autoAddDelay: 10 };
+  const defaults = { ding: true, speak: false, voice: false, awake: true, flashlight: false, autoCamera: true, theme: 'system', barcodeOnly: false, autoAddSeconds: 5 };
   try {
     const current = localStorage.getItem('pantry.preferences');
     if (current) {
-      const { liveItems, ...preferences } = JSON.parse(current);
-      return { ...defaults, barcodeOnly: liveItems === false, ...preferences };
+      const { liveItems, autoAddDelay, ...preferences } = JSON.parse(current);
+      const autoAddSeconds = autoAddDelay === undefined || autoAddDelay === 10 ? defaults.autoAddSeconds : autoAddDelay;
+      return { ...defaults, autoAddSeconds, barcodeOnly: liveItems === false, ...preferences };
     }
     const old = JSON.parse(localStorage.getItem('pantry.settings') || '{}');
     const migrated = { ...defaults, destination: old.destination, awake: old.awake ?? true };
@@ -73,6 +74,10 @@ let feedbackTimer;
 let undo;
 let audio;
 let stream;
+const cameraIdleDelay = 120_000;
+let cameraIdleDeadline;
+let cameraSleepTimer;
+let cameraSleeping = false;
 let cameraRequest = 0;
 let starting = false;
 let autoCameraAttempted = false;
@@ -83,6 +88,9 @@ let working = false;
 let recognition;
 let wakeLock;
 let scanTimer;
+let scanRetry = false;
+let scanController;
+let scanningFrame = false;
 let heldCode;
 let lastSeen = 0;
 let lastLiveGemini = -Infinity;
@@ -163,6 +171,23 @@ for (const [value, label] of [['', 'None'], ...detailPresets.map(value => [value
 
 let activeStorePicker;
 const storeTriggers = new Map();
+const storeBrands = new Map([
+  ['costco', 'costco'], ['costco wholesale', 'costco'],
+  ['target', 'target'],
+  ['trader joes', 'trader-joes'],
+  ['walmart', 'walmart'], ['walmart supercenter', 'walmart'],
+  ['whole foods', 'whole-foods'], ['whole foods market', 'whole-foods'],
+]);
+
+function storeLogo(name) {
+  const brand = storeBrands.get(name.toLowerCase().replace(/['’]/g, '').trim().replace(/\s+/g, ' '));
+  if (!brand) return;
+  const logo = document.createElement('img');
+  logo.className = 'store-brand-logo';
+  logo.alt = '';
+  logo.src = appUrl(`store-icons/${brand}.png`);
+  return logo;
+}
 
 function syncStoreTriggers() {
   for (const [control, trigger] of storeTriggers) {
@@ -181,7 +206,7 @@ function openStorePicker(trigger, options, current, choose) {
     glyph.innerHTML = icon('store');
     const label = document.createElement('span');
     label.textContent = name;
-    row.append(glyph, label);
+    row.append(storeLogo(name) || glyph, label);
     row.setAttribute('aria-pressed', id === current);
     row.addEventListener('click', () => {
       choose(id);
@@ -239,16 +264,25 @@ $('scan-store-menu').addEventListener('click', event => {
   openStorePicker(event.currentTarget, state.lists.filter(store => !store.deleting), selected, selectList);
 });
 
-function revealScanStore(button) {
+const scanStoreStrip = $('scan-stores');
+let scanStoreScrollTimer;
+let browsingScanStores = false;
+
+function revealScanStore(button, animate = true) {
   if (!button?.offsetWidth) return;
-  const strip = $('scan-stores');
+  browsingScanStores = false;
+  clearTimeout(scanStoreScrollTimer);
+  const strip = scanStoreStrip;
   const store = button.getBoundingClientRect();
   const row = strip.getBoundingClientRect();
-  strip.scrollBy({ left: store.left + store.width / 2 - row.left - row.width / 2 });
+  const delta = store.left + store.width / 2 - row.left - row.width / 2;
+  if (Math.abs(delta) <= 1) return;
+  const smooth = animate && !matchMedia('(prefers-reduced-motion: reduce)').matches;
+  strip.scrollTo({ left: strip.scrollLeft + delta, behavior: smooth ? 'smooth' : 'instant' });
 }
 
 function renderScanStores() {
-  const strip = $('scan-stores');
+  const strip = scanStoreStrip;
   const stores = state.lists.filter(store => !store.deleting);
   const key = JSON.stringify(stores.map(({ id, name }) => [id, name]));
   const current = strip.querySelector('[aria-pressed="true"]');
@@ -259,15 +293,54 @@ function renderScanStores() {
       const button = document.createElement('button');
       button.type = 'button';
       button.value = id;
-      button.textContent = name;
       button.title = name;
-      button.addEventListener('click', () => selectList(id));
+      const logo = storeLogo(name);
+      const label = document.createElement('span');
+      label.textContent = name;
+      if (logo) button.append(logo);
+      button.append(label);
+      button.addEventListener('click', () => {
+        selectList(id);
+        revealScanStore(button);
+      });
       return button;
     }));
   }
   for (const button of strip.children) button.setAttribute('aria-pressed', button.value === selected);
-  revealScanStore(strip.querySelector('[aria-pressed="true"]'));
+  $('scan-store-hint').hidden = stores.length < 2;
+  revealScanStore(strip.querySelector('[aria-pressed="true"]'), Boolean(current));
 }
+
+for (const event of ['pointerdown', 'wheel']) {
+  scanStoreStrip.addEventListener(event, () => { browsingScanStores = true; }, { passive: true });
+}
+function settleScanStoreScroll() {
+  if (!browsingScanStores) return;
+  browsingScanStores = false;
+  const row = scanStoreStrip.getBoundingClientRect();
+  const center = row.left + row.width / 2;
+  let nearest;
+  let distance = Infinity;
+  for (const button of scanStoreStrip.children) {
+    const box = button.getBoundingClientRect();
+    const gap = Math.abs(box.left + box.width / 2 - center);
+    if (gap < distance) {
+      nearest = button;
+      distance = gap;
+    }
+  }
+  if (nearest) selectList(nearest.value);
+}
+if ('onscrollend' in scanStoreStrip) {
+  scanStoreStrip.addEventListener('scrollend', settleScanStoreScroll);
+} else {
+  scanStoreStrip.addEventListener('scroll', () => {
+    if (!browsingScanStores) return;
+    clearTimeout(scanStoreScrollTimer);
+    scanStoreScrollTimer = setTimeout(settleScanStoreScroll, 180);
+  }, { passive: true });
+}
+new ResizeObserver(() => revealScanStore(scanStoreStrip.querySelector('[aria-pressed="true"]'), false)).observe(scanStoreStrip);
 
 function prepareChime() {
   if (!settings.ding) return;
@@ -317,7 +390,7 @@ function hint(message, resetAfter = 0) {
   clearTimeout(feedbackTimer);
   $('scan-hint').textContent = message ?? (stream
     ? settings.barcodeOnly ? 'Barcode only · Aim at a barcode' : 'Aim at a barcode or hold an item steady'
-    : '');
+    : cameraSleeping ? 'Camera asleep after 2 minutes of inactivity.' : '');
   if (resetAfter) feedbackTimer = setTimeout(() => hint(), resetAfter);
 }
 
@@ -336,8 +409,9 @@ function setConnection(value) {
   $('connection-text').textContent = { connecting: 'Connecting', online: 'Station ready', offline: 'Connection lost', locked: 'Locked' }[value];
 }
 
-async function request(path, { method = 'GET', body, timeout = 9000 } = {}) {
-  const options = { method, signal: AbortSignal.timeout(timeout) };
+async function request(path, { method = 'GET', body, timeout = 9000, signal } = {}) {
+  const deadline = AbortSignal.timeout(timeout);
+  const options = { method, signal: signal ? AbortSignal.any([signal, deadline]) : deadline };
   if (body !== undefined) {
     options.headers = { 'Content-Type': 'application/json' };
     options.body = JSON.stringify(body);
@@ -529,6 +603,7 @@ async function removeItem(id, message, restore) {
 async function addItem(name, source, { code, brand, detail, listId = selected, playChime = true } = {}) {
   if (!name.trim()) throw new Error('Enter an item name.');
   const data = await request('/api/items', { method: 'POST', body: { name, detail, listId, source, code, brand } });
+  noteCameraActivity();
   applyState(data.state);
   const list = state.lists.find(entry => entry.id === data.item.listId);
   if (data.duplicate) {
@@ -546,6 +621,7 @@ async function addItem(name, source, { code, brand, detail, listId = selected, p
 
 function selectList(id) {
   if (id !== selected) {
+    scanController?.abort();
     heldCode = undefined;
     steadyFrame.reset();
   }
@@ -619,7 +695,7 @@ function cancelAutoAddForEdit(event) {
 }
 
 function startAutoAdd() {
-  const duration = settings.autoAddDelay * 1000;
+  const duration = settings.autoAddSeconds * 1000;
   const end = performance.now() + duration;
   const indicator = $('auto-add-countdown');
   const form = $('item-form');
@@ -651,6 +727,7 @@ function openItem({ source = 'manual', name = '', code, brand, description, sugg
     showToast('Wait for your shopping list to load.', { error: true });
     return;
   }
+  noteCameraActivity();
   itemDraft = { source, code, brand, editing, destination: listId, playChime: !name && !suggestions.length };
   renderEntryStores();
   $('item-title').textContent = editing ? 'Edit item' : source === 'voice' ? 'Confirm item' : jpeg || code ? 'Add scan' : 'Add item';
@@ -664,7 +741,7 @@ function openItem({ source = 'manual', name = '', code, brand, description, sugg
   if (jpeg) photo.src = URL.createObjectURL(jpeg);
   const input = $('item-name');
   $('auto-add-status').textContent = '';
-  const autoAdd = Boolean((jpeg || source === 'voice') && name && settings.autoAddDelay > 0);
+  const autoAdd = Boolean((jpeg || source === 'voice') && name && settings.autoAddSeconds > 0);
   const focusSubmit = (live && suggestions.length > 0) || (autoAdd && source !== 'voice');
   const initialFocus = focusSubmit ? $('item-submit') : input;
   input.autofocus = !focusSubmit;
@@ -743,14 +820,14 @@ function updateScanner() {
   $('voice-mode').setAttribute('aria-pressed', Boolean(recognition));
   const action = $('camera-action');
   action.disabled = starting;
-  const cameraIcon = stream ? 'video-off' : 'camera';
+  const cameraIcon = stream ? 'focus' : 'camera';
   const cameraGlyph = action.querySelector('[data-icon]');
   if (cameraGlyph.dataset.icon !== cameraIcon) {
     cameraGlyph.dataset.icon = cameraIcon;
     cameraGlyph.innerHTML = icon(cameraIcon);
     cameraGlyph.querySelector('svg')?.setAttribute('aria-hidden', 'true');
   }
-  $('camera-action-label').textContent = starting ? 'Starting…' : stream ? 'Stop camera' : 'Start camera';
+  $('camera-action-label').textContent = starting ? 'Starting…' : stream ? 'Focus & rescan' : cameraSleeping ? 'Wake camera' : 'Start camera';
   $('barcode-mode').disabled = working;
   $('barcode-mode').setAttribute('aria-pressed', settings.barcodeOnly);
 }
@@ -797,6 +874,7 @@ async function keepAwake() {
 
 async function startCamera() {
   if (stream || starting) return;
+  cameraSleeping = false;
   autoCameraAttempted = true;
   if (!navigator.mediaDevices?.getUserMedia) {
     hint('Camera access needs a secure browser. You can still type an item.');
@@ -835,6 +913,8 @@ async function startCamera() {
       if (requestId !== cameraRequest) return;
     }
     hint();
+    noteCameraActivity();
+    if (!settings.barcodeOnly) void prepareLabelReader().catch(() => {});
     void keepAwake();
     scheduleScan();
   } catch (error) {
@@ -852,7 +932,7 @@ async function startCamera() {
 }
 
 function maybeStartCamera() {
-  if (!settings.autoCamera || autoCameraAttempted || connection !== 'online' || !selected
+  if (!settings.autoCamera || cameraSleeping || autoCameraAttempted || connection !== 'online' || !selected
     || document.hidden || document.body.dataset.page !== 'station' || document.querySelector('dialog[open]')) return;
   void startCamera();
 }
@@ -861,6 +941,10 @@ function stopCamera() {
   cameraRequest += 1;
   starting = false;
   clearTimeout(scanTimer);
+  scanRetry = false;
+  scanController?.abort();
+  clearTimeout(cameraSleepTimer);
+  cameraIdleDeadline = undefined;
   stream?.getTracks().forEach(track => track.stop());
   stream = undefined;
   flashlightTrack = undefined;
@@ -874,9 +958,32 @@ function stopCamera() {
   updateScanner();
 }
 
-function scheduleScan() {
+function noteCameraActivity() {
+  if (!stream) return;
+  cameraIdleDeadline = performance.now() + cameraIdleDelay;
+  scheduleCameraSleep();
+}
+
+function scheduleCameraSleep() {
+  clearTimeout(cameraSleepTimer);
+  if (!stream || cameraIdleDeadline === undefined) return;
+  cameraSleepTimer = setTimeout(() => {
+    if (working) return;
+    cameraSleeping = true;
+    stopCamera();
+    hint();
+  }, Math.max(0, cameraIdleDeadline - performance.now()));
+}
+
+function scheduleScan(delay = 210) {
   clearTimeout(scanTimer);
-  if (stream) scanTimer = setTimeout(scanFrame, 310);
+  if (stream && !scanningFrame) scanTimer = setTimeout(scanFrame, delay);
+}
+
+async function setFocusMode(track, focusMode) {
+  const constraints = track.getConstraints();
+  const advanced = (constraints.advanced ?? []).map(({ focusMode, ...other }) => other);
+  await track.applyConstraints({ ...constraints, advanced: [...advanced, { focusMode }] }).catch(() => {});
 }
 
 async function scanFrame() {
@@ -885,26 +992,48 @@ async function scanFrame() {
   const listId = selected;
   const active = () => stream === activeStream && selected === listId && !recognition && !document.hidden
     && connection === 'online' && !document.querySelector('dialog[open]');
+  scanningFrame = true;
   try {
     if (video.readyState < 2 || working || !listId || state.lists.find(list => list.id === listId)?.deleting || !active()) {
       steadyFrame.pause();
       return;
     }
-    drawFrame(video, scanTarget, canvas, 1080);
+    const retry = scanRetry;
+    scanRetry = false;
+    let restoreFocus;
+    if (retry) {
+      hint('Focusing…');
+      const track = activeStream.getVideoTracks()[0];
+      const modes = track?.getCapabilities?.().focusMode;
+      if (modes?.includes('single-shot')) {
+        await setFocusMode(track, 'single-shot');
+        await new Promise(resolve => setTimeout(resolve, 140));
+        if (modes.includes('continuous') && stream === activeStream) restoreFocus = track;
+      }
+    }
+    try {
+      if (!active() || scanRetry) return;
+      drawFrame(video, scanTarget, canvas, 1080);
+    } finally {
+      if (restoreFocus) void setFocusMode(restoreFocus, 'continuous');
+    }
     const code = await readBarcode(canvas, true);
-    if (!active()) return;
+    if (!active() || scanRetry) return;
     const now = performance.now();
     if (code) {
       lastSeen = now;
-      if (code === heldCode) return;
+      if (!retry && code === heldCode) return;
       heldCode = code;
       steadyFrame.hold(sampleFrame(canvas, frameSample));
-      await runCapture(() => scanItem(canvas, listId, { code, active }));
+      await runCapture(scan => scanItem(canvas, listId, { ...scan, code, retry }), active);
       if (active()) lastSeen = performance.now();
     } else {
       if (now - lastSeen > 1400) heldCode = undefined;
-      if (!settings.barcodeOnly && !heldCode && steadyFrame.observe(sampleFrame(canvas, frameSample), now)) {
-        await runCapture(() => scanItem(canvas, listId, { active }));
+      if (!settings.barcodeOnly && (retry || (!heldCode && steadyFrame.observe(sampleFrame(canvas, frameSample), now)))) {
+        if (retry) steadyFrame.hold(sampleFrame(canvas, frameSample));
+        await runCapture(scan => scanItem(canvas, listId, { ...scan, retry }), active);
+      } else if (retry) {
+        hint('No barcode found. Aim at the code and try again.', 2400);
       }
     }
   } catch (error) {
@@ -914,19 +1043,20 @@ async function scanFrame() {
       showToast(error.message, { error: true });
     }
   } finally {
+    scanningFrame = false;
     scheduleScan();
   }
 }
 
-async function findProduct(code) {
-  const local = await request(`/api/products/${code}`).catch(error => {
+async function findProduct(code, signal) {
+  const local = await request(`/api/products/${code}`, { signal }).catch(error => {
     if (error.status !== 502) throw error;
     return { lookupInBrowser: true };
   });
   if (!local.lookupInBrowser) return local;
   const response = await fetch(
     `https://world.openfoodfacts.org/api/v2/product/${code}?fields=product_name,product_name_en,brands`,
-    { signal: AbortSignal.timeout(4800), credentials: 'omit', referrerPolicy: 'no-referrer' },
+    { signal: AbortSignal.any([signal, AbortSignal.timeout(4800)]), credentials: 'omit', referrerPolicy: 'no-referrer' },
   );
   if (response.status === 404) return { name: null };
   if (!response.ok) throw new Error('Product lookup is unavailable.');
@@ -935,9 +1065,10 @@ async function findProduct(code) {
 }
 
 
-async function imageEvidence(jpeg, useGemini = false) {
+async function imageEvidence(jpeg, signal, useGemini = false) {
   const response = await fetch(appUrl(useGemini ? 'api/recognize?gemini=1' : 'api/recognize'), {
-    method: 'POST', headers: { 'Content-Type': 'image/jpeg' }, body: jpeg, signal: AbortSignal.timeout(30000),
+    method: 'POST', headers: { 'Content-Type': 'image/jpeg' }, body: jpeg,
+    signal: AbortSignal.any([signal, AbortSignal.timeout(30000)]),
   });
   const result = await response.json().catch(() => ({}));
   if (response.status === 401) openLogin();
@@ -945,11 +1076,9 @@ async function imageEvidence(jpeg, useGemini = false) {
   return result;
 }
 
-async function scanItem(image, listId, { code, active }) {
+async function scanItem(image, listId, { code, active, signal, retry }) {
   hint(code ? 'Looking up the barcode…' : 'Checking the label and appearance…');
-  const product = code ? await findProduct(code).catch(() => null) : undefined;
-  if (!active()) return;
-  const jpeg = await jpegFrame(image);
+  const [product, jpeg] = await Promise.all([code ? findProduct(code, signal).catch(() => null) : undefined, jpegFrame(image)]);
   if (!active()) return;
   if (!jpeg) throw new Error('Could not prepare this image.');
   if (product?.name || settings.barcodeOnly) {
@@ -962,38 +1091,50 @@ async function scanItem(image, listId, { code, active }) {
   }
 
   hint('Checking the label and appearance…');
-  const [textResult, imageResult] = await Promise.allSettled([readLabel(image), imageEvidence(jpeg)]);
+  const labelFrame = image.cloneNode();
+  labelFrame.getContext('2d').drawImage(image, 0, 0);
+  const evidence = await firstLocalMatch(product, readLabel(labelFrame), imageEvidence(jpeg, signal));
   if (!active()) return;
-  const ocr = textResult.status === 'fulfilled' ? textResult.value : null;
-  const photo = imageResult.status === 'fulfilled' ? imageResult.value : null;
   const mayUseGemini = ['connected', 'managed'].includes(state.gemini)
     && performance.now() - lastLiveGemini >= liveGeminiInterval;
-  const result = await resolveScan({ product, ocr, photo }, mayUseGemini ? async () => {
+  const result = await resolveScan(evidence, mayUseGemini ? async () => {
     lastLiveGemini = performance.now();
     hint('Checking with Gemini…');
-    return imageEvidence(jpeg, true).catch(() => null);
+    return imageEvidence(jpeg, signal, true).catch(() => null);
   } : undefined);
   if (!active()) return;
   const found = result.name || result.suggestions.length;
   const description = found ? '' : code ? 'Barcode not found' : 'No match';
   hint();
-  if (!code && !found) return;
+  if (!code && !found) {
+    if (retry) hint('No match yet. Try again or type the item.', 2400);
+    return;
+  }
   if (found) ding();
   openItem({ ...result, description, code, listId, jpeg, live: true });
 }
 
-async function runCapture(capture) {
+async function runCapture(capture, active) {
   if (working) return;
   working = true;
   updateScanner();
+  const controller = new AbortController();
+  scanController = controller;
+  const { signal } = controller;
   try {
-    await capture();
+    const canceled = new Promise(resolve => signal.addEventListener('abort', resolve, { once: true }));
+    await Promise.race([capture({ signal, active: () => !signal.aborted && active() }), canceled]);
   } catch (error) {
-    hint('Scan could not finish. Try again or type the item.');
-    showToast(error.message, { error: true });
+    if (!signal.aborted) {
+      hint('Scan could not finish. Try again or type the item.');
+      showToast(error.message, { error: true });
+    }
   } finally {
+    controller.abort();
+    scanController = undefined;
     working = false;
     updateScanner();
+    scheduleCameraSleep();
   }
 }
 
@@ -1227,11 +1368,13 @@ flashlightButton.addEventListener('click', () => void setFlashlight(!flashlightO
 $('camera-action').addEventListener('click', () => {
   stopVoice();
   if (!stream) return void startCamera();
-  stopCamera();
-  hint();
+  scanRetry = true;
+  scanController?.abort();
+  scheduleScan(0);
 });
 $('barcode-mode').addEventListener('click', () => {
   settings.barcodeOnly = !settings.barcodeOnly;
+  if (stream && !settings.barcodeOnly) void prepareLabelReader().catch(() => {});
   steadyFrame.reset();
   saveSettings();
   updateScanner();
@@ -1296,14 +1439,14 @@ for (const [id, preference] of Object.entries({
 const themeControl = $('app-theme');
 $('app-version').textContent = `Version ${version}`;
 const delayControl = $('auto-add-delay');
-delayControl.value = String(settings.autoAddDelay);
+delayControl.value = String(settings.autoAddSeconds);
 delayControl.addEventListener('change', () => {
   const delay = delayControl.valueAsNumber;
   if (!Number.isFinite(delay) || delay < 0) {
-    delayControl.value = String(settings.autoAddDelay);
+    delayControl.value = String(settings.autoAddSeconds);
     return;
   }
-  settings.autoAddDelay = delay;
+  settings.autoAddSeconds = delay;
   saveSettings();
 });
 themeControl.value = settings.theme;
@@ -1492,6 +1635,9 @@ if (embedded || (window.self !== window.top && document.querySelector('base'))) 
 }
 window.addEventListener('pointerdown', prepareChime, { passive: true });
 window.addEventListener('keydown', prepareChime);
+for (const event of ['pointerdown', 'keydown', 'input', 'click', 'wheel']) {
+  document.addEventListener(event, noteCameraActivity, { capture: true, passive: true });
+}
 syncPage();
 hint();
 updateScanner();

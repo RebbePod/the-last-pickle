@@ -1,7 +1,18 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { combineScan, resolveScan } from '../src/scan-rules.js';
+import { combineScan, firstLocalMatch, resolveScan } from '../src/scan-rules.js';
 import { geminiPhoto } from '../gemini.mjs';
+
+test('local recognition can show a name while the other recognizer is still running', async () => {
+  const pending = new Promise(() => {});
+  const label = { lines: [{ text: 'Rolled oats', confidence: 95 }] };
+  const photo = { preferred: 'Carrot' };
+  assert.equal(combineScan(await firstLocalMatch(undefined, Promise.resolve(label), pending)).name, 'Rolled oats');
+  assert.equal(combineScan(await firstLocalMatch(undefined, pending, Promise.resolve(photo))).name, 'Carrot');
+  const suggestions = { suggestions: ['Apple'] };
+  const fallback = await firstLocalMatch(undefined, Promise.reject(new Error('OCR unavailable')), Promise.resolve(suggestions));
+  assert.deepEqual(combineScan(fallback).suggestions, ['Apple']);
+});
 
 test('Gemini runs only when local recognition cannot name the item', async () => {
   const evidence = { photo: { suggestions: ['Apple'] } };

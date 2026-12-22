@@ -1,7 +1,7 @@
 const stableDifference = 6;
 const sceneDifference = 14;
-const stableTime = 850;
-const changeTime = 500;
+const stableTime = 600;
+const changeTime = 350;
 
 function difference(first, second) {
   return first.reduce((sum, value, index) => sum + Math.abs(value - second[index]), 0) / first.length;

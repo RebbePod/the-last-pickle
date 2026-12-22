@@ -42,7 +42,7 @@ async function decodeBarcode(canvas) {
 }
 
 let ocrPromise;
-export async function readLabel(canvas) {
+export function prepareLabelReader() {
   ocrPromise ??= import('tesseract.js').then(({ createWorker }) => createWorker('eng', 1, {
     workerPath: appUrl('ocr/worker.min.js'),
     corePath: appUrl('ocr'),
@@ -51,7 +51,11 @@ export async function readLabel(canvas) {
     ocrPromise = undefined;
     throw error;
   });
-  const worker = await ocrPromise;
+  return ocrPromise;
+}
+
+export async function readLabel(canvas) {
+  const worker = await prepareLabelReader();
   const { data } = await worker.recognize(canvas, {}, { blocks: true, text: true });
   const lines = (data.blocks || []).flatMap(block => block.paragraphs.flatMap(paragraph => paragraph.lines))
     .map(line => ({
