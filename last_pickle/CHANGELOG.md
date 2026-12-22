@@ -1,3 +1,8 @@
+# 0.1.5
+
+- Detect store sections on an existing single Google Keep connection and show them as separate stores in the app.
+- Preserve pending edits when switching the same checklist to shared mode.
+
 # 0.1.4
 
 - Connect one Google Keep checklist and group scans under store headings. Requires Google Keep Sync 1.3.0 or later with Auto Sort off.

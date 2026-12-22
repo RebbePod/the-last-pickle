@@ -6,7 +6,7 @@ import { dirname, extname, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { recognizePhoto } from './vision.mjs';
 import { checkGeminiKey, geminiPhoto, normalizeGeminiKey } from './gemini.mjs';
-import { createHomeAssistant, isTodoEntity, sendToHomeAssistant, sendToSharedChecklist, sharedStoreItems, undoWindow } from './home-assistant.mjs';
+import { createHomeAssistant, isTodoEntity, sendToHomeAssistant, sendToSharedChecklist, sharedStoreItems, titleKey, undoWindow } from './home-assistant.mjs';
 import { brandWords, defaultRoutes, storeWebsite } from './src/scan-rules.js';
 
 const root = dirname(fileURLToPath(import.meta.url));
@@ -149,8 +149,44 @@ function formatSnapshot(remoteItems, previous, listId, identity, addedUid, added
   });
 }
 
+function discoverSharedStores(data, { items, children }) {
+  let changed = false;
+  for (const { uid, summary } of items) {
+    const name = typeof summary === 'string' ? summary.trim().replace(/\s+/gu, ' ') : '';
+    if (!name || !Object.hasOwn(children, uid)) continue;
+    const all = [...data.lists, ...data.archivedLists];
+    const matched = all.find(list => titleKey(list.name) === titleKey(name));
+    const discovered = all.find(list => list.keepHeading?.entity === data.sharedEntity && list.keepHeading.uid === uid);
+    if (matched) continue;
+    if (discovered) {
+      discovered.name = name;
+    } else {
+      data.lists.push({ id: randomUUID(), name, keepHeading: { entity: data.sharedEntity, uid } });
+    }
+    changed = true;
+  }
+  return changed;
+}
+
+function connectSharedChecklist(data, entity, snapshot) {
+  if (data.sharedEntity !== entity) {
+    data.sharedSnapshots = Object.fromEntries(Object.entries(data.haSnapshots).filter(([id]) => data.haBindings[id] === entity));
+  }
+  data.sharedEntity = entity;
+  data.haLayout = 'shared';
+  for (const job of data.haQueue) {
+    if (job.entity === entity && job.error) {
+      delete job.error;
+      delete job.attempts;
+      job.readyAt = Date.now();
+    }
+  }
+  replaceSnapshot(data, sharedSync, snapshot);
+}
+
 function replaceSnapshot(data, listId, remoteItems, addedUid, addedItem) {
   if (listId === sharedSync) {
+    const discovered = discoverSharedStores(data, remoteItems);
     const previous = new Map(Object.values(data.sharedSnapshots).flat().map(item => [item.uid, item]));
     const groups = sharedStoreItems(remoteItems, data.lists, data.archivedLists);
     const snapshots = Object.fromEntries(Object.entries(groups).map(([id, items]) =>
@@ -158,7 +194,7 @@ function replaceSnapshot(data, listId, remoteItems, addedUid, addedItem) {
     for (const { id } of data.archivedLists) {
       if (data.sharedSnapshots[id]) snapshots[id] = data.sharedSnapshots[id];
     }
-    if (JSON.stringify(data.sharedSnapshots) === JSON.stringify(snapshots)) return false;
+    if (JSON.stringify(data.sharedSnapshots) === JSON.stringify(snapshots)) return discovered;
     data.sharedSnapshots = snapshots;
     return true;
   }
@@ -281,6 +317,7 @@ const syncingLists = new Map();
 const nextPoll = new Map();
 const pollInterval = 6_000;
 let updatingHomeAssistant = false;
+let nextSharedDetection = 0;
 
 function syncHomeAssistant() {
   if (!homeAssistant || updatingHomeAssistant) return;
@@ -314,6 +351,18 @@ async function syncHomeAssistantList(client, listId, entity, job) {
   const shared = listId === sharedSync;
   const readSnapshot = () => shared ? client.sharedItems(entity) : client.items(entity);
   try {
+    if (!shared && !state.haLayout && Object.keys(state.haBindings).length === 1 && Date.now() >= nextSharedDetection) {
+      nextSharedDetection = Date.now() + 60_000;
+      const checklist = await client.sharedItems(entity).catch(() => null);
+      if (checklist?.canIndent && Object.keys(checklist.children).length) {
+        await mutate(next => {
+          connectSharedChecklist(next, entity, checklist);
+          delete next.haErrors[listId];
+          return {};
+        });
+        return;
+      }
+    }
     let snapshot;
     let addedUid;
     if (job?.type === 'add') {
@@ -399,7 +448,9 @@ async function updateHomeAssistant(request, response) {
     const nextClient = createHomeAssistant({ address: haAddress, token: nextToken });
     const previousEntity = (shared ? state.sharedEntity : state.haBindings[listId]) || '';
     await Promise.all(syncingLists.values());
-    if (entity !== previousEntity && state.haQueue.some(job => shared || job.listId === listId)) {
+    const keepsQueuedDestination = shared && connecting && !previousEntity
+      && state.haQueue.every(job => job.entity === entity);
+    if (entity !== previousEntity && !keepsQueuedDestination && state.haQueue.some(job => shared || job.listId === listId)) {
       throw statusError(409, 'Wait for pending shopping changes to sync before changing the connection.');
     }
     let remoteItems;
@@ -422,19 +473,19 @@ async function updateHomeAssistant(request, response) {
     try {
       await mutate(next => {
         if (shared) {
-          if (entity !== previousEntity) next.sharedSnapshots = {};
           delete next.haErrors[sharedSync];
           if (connecting) {
-            next.sharedEntity = entity;
-            replaceSnapshot(next, sharedSync, remoteItems);
+            connectSharedChecklist(next, entity, remoteItems);
           } else {
             delete next.sharedEntity;
+            next.haLayout = 'separate';
           }
           return {};
         }
         if (entity !== previousEntity) {
           delete next.haSnapshots[listId];
         }
+        if (body.shared === false) next.haLayout = 'separate';
         if (connecting) {
           next.haBindings[listId] = entity;
           replaceSnapshot(next, listId, remoteItems);
@@ -450,6 +501,7 @@ async function updateHomeAssistant(request, response) {
     }
     if (!environmentHaToken) storedHaToken = nextToken;
     homeAssistant = nextClient;
+    nextSharedDetection = 0;
     nextPoll.clear();
     return respond(response, 200, publicState());
   } finally {

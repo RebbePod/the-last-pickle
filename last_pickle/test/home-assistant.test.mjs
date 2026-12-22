@@ -104,6 +104,10 @@ test('store lists mirror Home Assistant and restore unsent changes from a prior 
       response.writeHead(401);
       return response.end('Unauthorized');
     }
+    if (request.method === 'GET') {
+      response.setHeader('Content-Type', 'application/json');
+      return response.end(JSON.stringify({ attributes: { supported_features: 7 } }));
+    }
     const chunks = [];
     for await (const part of request) chunks.push(part);
     const body = JSON.parse(Buffer.concat(chunks));
@@ -310,21 +314,23 @@ test('shared checklist nests items by store and retains credentials with fresh i
     await writeFile(file + '.home-assistant', JSON.stringify({ address, token }));
     await writeFile(file, JSON.stringify({
       revision: 0, items: [], catalog: {},
-      lists: [{ id: 'groceries', name: 'Groceries' }, { id: 'costco', name: 'Costco' }],
+      lists: [{ id: 'groceries', name: 'Groceries' }],
+      haBindings: { groceries: entity },
     }));
     app = await startApp(file, address, secrets);
-    const connected = await api('/api/home-assistant', 'PUT', { shared: true, entity });
+    const connected = await until(state => state.homeAssistant.sharedEntity === entity);
+    const costco = connected.lists.find(list => list.name === 'Costco').id;
     assert.equal(connected.gemini, 'connected');
     assert.deepEqual(connected.items.map(item => [item.listId, item.name, item.checked]), [
-      ['groceries', 'Milk', false], ['groceries', 'Eggs', false], ['costco', 'Milk', true],
+      ['groceries', 'Milk', false], ['groceries', 'Eggs', false], [costco, 'Milk', true],
     ]);
-    const added = await api('/api/items', 'POST', { listId: 'costco', name: 'Eggs' });
+    const added = await api('/api/items', 'POST', { listId: costco, name: 'Eggs' });
     await retryImmediately();
-    await until(state => state.homeAssistant.errors.costco);
+    await until(state => state.homeAssistant.errors[costco]);
     assert.equal(items.filter(item => item.summary === 'Eggs').length, 2);
     await retryImmediately();
     const synced = await until(state => state.homeAssistant.pending === 0);
-    assert.equal(synced.items.find(item => item.id === added.item.id).listId, 'costco');
+    assert.equal(synced.items.find(item => item.id === added.item.id).listId, costco);
     assert.deepEqual(children.heading, ['costco-milk', 'new-1']);
     assert.equal(items.filter(item => item.summary === 'Eggs').length, 2);
 
@@ -335,10 +341,10 @@ test('shared checklist nests items by store and retains credentials with fresh i
     assert.equal(items.find(item => item.uid === 'new-1').status, 'completed');
     assert.equal(items.find(item => item.uid === 'loose-eggs').status, open);
 
-    await api('/api/lists', 'DELETE', { listId: 'costco' });
+    await api('/api/lists', 'DELETE', { listId: costco });
     assert.deepEqual(children.heading, ['costco-milk', 'new-1']);
     const restored = await api('/api/lists', 'POST', { name: 'Costco' });
-    assert.equal(restored.list.id, 'costco');
+    assert.equal(restored.list.id, costco);
     const refreshed = await until(state => state.items.some(item => item.name === 'Brown eggs'));
     await api('/api/items/' + refreshed.items.find(item => item.name === 'Brown eggs').id, 'DELETE', {});
     await until(state => state.homeAssistant.pending === 0);

@@ -3,7 +3,7 @@ export const isTodoEntity = value => typeof value === 'string' && entityPattern.
 export const undoWindow = 15_000;
 const moveTodoItemFeature = 8;
 
-const titleKey = value => typeof value === 'string' ? value.trim().replace(/\s+/gu, ' ').toLowerCase() : '';
+export const titleKey = value => typeof value === 'string' ? value.trim().replace(/\s+/gu, ' ').toLowerCase() : '';
 
 export function createHomeAssistant({ address, token, send = fetch }) {
   if (!address || !token) return null;
