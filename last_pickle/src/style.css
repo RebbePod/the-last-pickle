@@ -80,7 +80,9 @@ h1, h2, h3, p { margin: 0; }
   gap: 4px;
   overflow-x: auto;
   padding-inline: max(0px, calc((100% - var(--store-slot)) / 2));
-  background: #101a16ed;
+  background: rgb(16 26 22 / 74%);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
   mask-image: linear-gradient(90deg, transparent, black 5%, black 95%, transparent);
   overscroll-behavior-inline: contain;
   scrollbar-width: none;
@@ -175,10 +177,7 @@ h1, h2, h3, p { margin: 0; }
 .new-list { width: 38px; height: 38px; background: transparent; }
 .new-list svg { width: 18px; height: 18px; }
 .destination { padding: 0 20px 17px; display: flex; gap: 7px; }
-.select-wrap { position: relative; flex: 1; min-width: 0; color: var(--accent); }
-.select-wrap > span { position: absolute; left: 12px; top: 14px; pointer-events: none; }
-.select-wrap > .select-chevron { left: auto; right: 11px; }
-.select-wrap svg { width: 17px; height: 17px; }
+.select-wrap { flex: 1; min-width: 0; color: var(--accent); }
 select { appearance: none; width: 100%; min-height: 44px; border: 1px solid var(--line); border-radius: 8px; padding: 0 36px; background: var(--wash); color: var(--ink); font-size: 13px; font-weight: 700; cursor: pointer; }
 .list-content { border-top: 1px solid var(--line); padding: 13px 20px 16px; }
 .items-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; }
@@ -386,7 +385,7 @@ dialog > form > .primary-button { width: 100%; margin-top: 13px; }
 .settings-identity img { width: 48px; height: 48px; border-radius: 12px; }
 .settings-identity h2 { font-size: 23px; }
 .settings-identity p { margin-top: 3px; font-size: 12px; }
-.select-wrap .store-trigger { min-width: 0; padding-inline-start: 37px; }
+.select-wrap .store-trigger { min-width: 0; }
 .store-picker-icon { flex: none; }
 .store-picker-icon svg { width: 16px; height: 16px; }
 .store-picker-value { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

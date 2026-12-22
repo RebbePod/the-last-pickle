@@ -1,3 +1,8 @@
+# 0.1.24
+
+- Let the camera preview show through the store strip with a soft blur.
+- Show one store logo in the Shopping list selector, with a storefront icon as a fallback.
+
 # 0.1.23
 
 - Organize Settings into Scan, Audio, Stores, Connect, and Theme tabs.

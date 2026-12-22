@@ -264,7 +264,20 @@ function storeLogo(name) {
 
 function syncStoreTriggers() {
   for (const [control, trigger] of storeTriggers) {
-    trigger.querySelector('.store-picker-value').textContent = control.selectedOptions[0]?.label || 'Choose store';
+    const name = control.selectedOptions[0]?.label || 'Choose store';
+    const label = trigger.querySelector('.store-picker-value');
+    if (label.textContent === name) continue;
+    label.textContent = name;
+    const glyph = trigger.querySelector('.store-picker-icon');
+    const logo = storeLogo(name);
+    if (logo) {
+      logo.addEventListener('error', () => {
+        if (logo.parentNode === glyph) glyph.innerHTML = icon('store');
+      });
+      glyph.replaceChildren(logo);
+    } else {
+      glyph.innerHTML = icon('store');
+    }
   }
 }
 
