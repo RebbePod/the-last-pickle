@@ -60,6 +60,14 @@ test('shared lists deduplicate simultaneous scans and remember barcode names aft
     assert.equal((await locked.json()).code, 'household_key_required');
     const pantryPhone = await household.signIn();
     const shoppingPhone = await household.signIn();
+    const updatePreferences = body => pantryPhone('/api/preferences', { method: 'PATCH', body });
+    assert.equal((await updatePreferences({ values: { voice: 'yes' } })).status, 400);
+    const seed = await updatePreferences({ values: { autoAddSeconds: 2.5, voice: true }, ifMissing: true });
+    assert.equal(seed.status, 200);
+    assert.equal((await updatePreferences({ values: { voice: false, awake: false }, ifMissing: true })).status, 200);
+    const secondDevice = await (await shoppingPhone('/api/state')).json();
+    assert.deepEqual(secondDevice.preferences.values, { autoAddSeconds: 2.5, voice: true, awake: false });
+    assert.equal((await updatePreferences({ values: { autoAddSeconds: 0 } })).status, 200);
     const body = { name: 'Oat milk', source: 'barcode', listId: 'groceries', code: '012345678905' };
     const additions = await Promise.all([pantryPhone, shoppingPhone].map(async device => {
       const response = await device('/api/items', { method: 'POST', body });
@@ -86,6 +94,7 @@ test('shared lists deduplicate simultaneous scans and remember barcode names aft
     household = await startHousehold(file);
     const afterRestart = await household.signIn();
     const persisted = await (await afterRestart('/api/state')).json();
+    assert.deepEqual(persisted.preferences.values, { autoAddSeconds: 0, voice: true, awake: false });
     assert.equal(persisted.items.length, 2);
     assert.equal(persisted.lists.find(list => list.id === item.listId).name, 'Weekly groceries');
     assert.equal(persisted.items.find(entry => entry.id === item.id).checked, true);

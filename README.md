@@ -13,10 +13,12 @@ The Last Pickle is a phone-first restock station for one household. Open it on a
 
 1. In Home Assistant OS, open **Settings → Apps → App store → ⋮ → Repositories** and add the URL of this GitHub repository.
 2. Find **The Last Pickle**, select **Install**, and start it. The local photo model downloads in the background after startup. Barcode and label scanning are available while it downloads.
-3. To share one checklist across stores, install [Google Keep Sync](https://github.com/watkins-matt/home-assistant-google-keep-sync) 1.3.0 or later through HACS, select the checklist, and turn off Auto Sort. In The Last Pickle, open **Settings → Google Keep**, choose **One checklist with store headings**, enter the checklist's `todo.*` entity ID, and select **Connect list**. Home Assistant supplies the app's internal credential.
+3. To share one checklist across stores, install [Google Keep Sync](https://github.com/watkins-matt/home-assistant-google-keep-sync) 1.3.0 or later through HACS, select the checklist, and turn off Auto Sort. In The Last Pickle, open **Settings → Connect → Google Keep**, choose **One checklist with store headings**, enter the checklist's `todo.*` entity ID, and select **Connect list**. Home Assistant supplies the app's internal credential.
 4. Open Home Assistant over HTTPS on your phone and grant camera access. The app is available through Home Assistant's sidebar.
 
 For a dedicated scanner phone, leave the Home Assistant sidebar panel open. A home-screen shortcut should point to that panel so Home Assistant can renew its Ingress session when the phone wakes.
+
+Scanner preferences such as the auto-add delay, voice entry, and theme are saved by the app and available when you open it on another phone. Existing browser settings are copied over the first time you open the updated app. The selected store is remembered separately on each device.
 
 [App requirements and local installation](last_pickle/DOCS.md)
 
@@ -46,7 +48,7 @@ Set `PANTRY_DATA_FILE` to a file on a persistent volume. The default is `data/ho
 
 ## Connect Google Gemini
 
-Open **Settings → Google Gemini** and paste a [Google AI Studio API key](https://aistudio.google.com/apikey). The app verifies the key and stores it on the server next to the data file, in a separate private file. You can replace or disconnect it in Settings. You can also set `PANTRY_GEMINI_KEY` directly in the server’s environment to manage it outside the site. The key is never returned by the app API. The default model is [Gemini 3.5 Flash-Lite](https://aistudio.google.com/docs/models/gemini-3.5-flash-lite). To use another available Gemini model that accepts images and structured output, set `PANTRY_GEMINI_MODEL`.
+Open **Settings → Connect → Gemini** and paste a [Google AI Studio API key](https://aistudio.google.com/apikey). The app verifies the key and stores it on the server next to the data file, in a separate private file. You can replace or disconnect it in Settings. You can also set `PANTRY_GEMINI_KEY` directly in the server’s environment to manage it outside the site. The key is never returned by the app API. The default model is [Gemini 3.5 Flash-Lite](https://aistudio.google.com/docs/models/gemini-3.5-flash-lite). To use another available Gemini model that accepts images and structured output, set `PANTRY_GEMINI_MODEL`.
 
 A scan that needs image recognition sends the resized image to Gemini if connected. Local OCR runs in the browser and local visual recognition runs on the app server. The Last Pickle processes images in memory. It stores item names and recognized barcodes after confirmation. For a previously unseen barcode, the app sends only the barcode number to [Open Food Facts](https://world.openfoodfacts.org/). Browser voice entry, when enabled, may send audio to the browser vendor.
 
@@ -73,7 +75,7 @@ A same-origin web page or a server-side integration can use `GET /api/state` to 
 [Google Keep Sync](https://github.com/watkins-matt/home-assistant-google-keep-sync) is a community integration installed through HACS. It uses `gkeepapi` on the Home Assistant server. Select the shared Keep checklists in the integration. In Home Assistant, open **Settings → Devices & services → Google Keep Sync → Entities** to find each list's ID, such as `todo.groceries`.
 
 1. Set `PANTRY_HA_URL` on the app server. Use the address reachable **from that server**. A private `.local` address normally requires hosting The Last Pickle on the home network or using an existing private network connection.
-2. Create a Home Assistant long-lived access token for an account with access to the lists. Enter it when connecting the first store in **The Last Pickle → Settings → Google Keep**. For server-managed installations, set `PANTRY_HA_TOKEN` instead. Web-entered tokens stay on the server in a separate private file beside `PANTRY_DATA_FILE`.
+2. Create a Home Assistant long-lived access token for an account with access to the lists. Enter it when connecting the first store in **The Last Pickle → Settings → Connect → Google Keep**. For server-managed installations, set `PANTRY_HA_TOKEN` instead. Web-entered tokens stay on the server in a separate private file beside `PANTRY_DATA_FILE`.
 3. Choose **One checklist with store headings** to use one entity for all stores. Name the top-level Keep headings to match the stores in the app. Use **Separate checklists** to connect a different entity to each store.
 
 Connected stores display the open and completed items from Home Assistant and refresh automatically. Check-offs and removals sync to the corresponding list. New items are sent after the 15-second Undo window. Changes made in Keep appear after Google Keep Sync updates Home Assistant. If sync fails, the app shows the last known list and retries.

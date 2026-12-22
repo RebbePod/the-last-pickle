@@ -56,6 +56,12 @@ const savedState = await readFile(dataFile, 'utf8').then(JSON.parse).catch(error
 });
 const store = createStore(dataFile, initializeShoppingState(savedState, demo));
 const { mutate } = store;
+const preferencesFile = `${secretsFile}.preferences`;
+const preferences = createStore(preferencesFile, await readFile(preferencesFile, 'utf8').then(JSON.parse).catch(error => {
+  if (error.code !== 'ENOENT') throw error;
+  return { revision: 0, values: {} };
+}));
+const booleanPreferences = new Set(['ding', 'speak', 'voice', 'awake', 'flashlight', 'autoCamera', 'barcodeOnly']);
 
 const validCode = /^\d{8,14}$/;
 const validSources = new Set(['barcode', 'label', 'photo', 'voice', 'manual']);
@@ -75,6 +81,7 @@ const publicState = () => ({
     ...(deletingStore(store.state, id) ? { deleting: true } : {}),
   })),
   items: visibleItems(store.state), demo,
+  preferences: preferences.state,
   gemini: environmentGeminiKey ? 'managed' : websiteGeminiKey ? 'connected' : 'off',
   webSetup: webSetupAllowed,
   homeAssistant: {
@@ -427,6 +434,30 @@ async function updateGemini(request, response) {
 
 const recognizePhoto = createPhotoRecognizer();
 
+async function updatePreferences(request, response) {
+  const { values, ifMissing } = await readJson(request);
+  if (!values || typeof values !== 'object' || Array.isArray(values)) {
+    throw statusError(400, 'Send scanner settings as an object.');
+  }
+  const entries = Object.entries(values);
+  for (const [key, value] of entries) {
+    const valid = booleanPreferences.has(key) ? typeof value === 'boolean'
+      : key === 'theme' ? ['system', 'light', 'dark'].includes(value)
+      : key === 'autoAddSeconds' && Number.isFinite(value) && value >= 0;
+    if (!valid) throw statusError(400, 'Invalid scanner setting.');
+  }
+  await preferences.mutate(next => {
+    let changed = false;
+    for (const [key, value] of entries) {
+      if ((ifMissing === true && Object.hasOwn(next.values, key)) || next.values[key] === value) continue;
+      next.values[key] = value;
+      changed = true;
+    }
+    return { changed };
+  });
+  respond(response, 200, preferences.state);
+}
+
 const dataWrite = async (request, response, path) => {
   const body = await readJson(request);
   const result = await mutate(next => {
@@ -622,6 +653,7 @@ const server = createServer(async (request, response) => {
         return respond(response, 401, { error: 'Enter your household access key.', code: 'household_key_required' });
       }
       if (path === '/api/state' && request.method === 'GET') return respond(response, 200, publicState());
+      if (path === '/api/preferences' && request.method === 'PATCH') return await updatePreferences(request, response);
       if (path === '/api/lists/refresh' && request.method === 'POST') return await refreshLists(request, response);
       if (path === '/api/gemini' && ['PUT', 'DELETE'].includes(request.method)) return await updateGemini(request, response);
       if (path === '/api/home-assistant' && ['PUT', 'DELETE'].includes(request.method)) return await updateHomeAssistant(request, response);

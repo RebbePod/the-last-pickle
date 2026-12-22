@@ -157,86 +157,116 @@
 
   <dialog id="settings-dialog" class="settings-dialog" aria-labelledby="settings-title">
     <div class="dialog-inner">
-      <div class="dialog-heading">
-        <div class="settings-identity"><img src="/app-icon.png" alt="" width="48" height="48"><div><h2 id="settings-title">The Last Pickle</h2><p id="app-version"></p></div></div>
-        <button type="button" data-close aria-label="Close settings" data-icon="x"></button>
-      </div>
-      <fieldset class="settings-section scan-settings">
-        <legend>Scanning</legend>
-        <label class="check-setting"><span>Automatic barcode only</span><input type="checkbox" id="auto-barcode-only"></label>
-        <label class="check-setting"><span>Start camera on Scan</span><input type="checkbox" id="camera-auto"></label>
-        <label class="check-setting"><span>Flashlight at startup</span><input type="checkbox" id="flashlight-default"></label>
-        <label class="check-setting"><span>Keep screen awake</span><input type="checkbox" id="keep-awake"></label>
-        <label class="check-setting"><span>Confirmation chime</span><input type="checkbox" id="ding-feedback"></label>
-        <label class="check-setting"><span>Voice entry</span><input type="checkbox" id="voice-input"></label>
-        <label class="check-setting"><span>Spoken confirmations</span><input type="checkbox" id="spoken-feedback"></label>
-      </fieldset>
-      <div class="settings-section theme-setting">
-        <label for="auto-add-delay">Auto-add after</label>
-        <div class="delay-setting"><input id="auto-add-delay" type="number" min="0" step="any" inputmode="decimal" aria-describedby="delay-hint"><span id="delay-hint">sec · 0 off</span></div>
-      </div>
-      <div class="settings-section theme-setting">
-        <label for="app-theme">Theme</label>
-        <select id="app-theme">
-          <option value="system">System</option>
-          <option value="light">Light</option>
-          <option value="dark">Dark</option>
-        </select>
-      </div>
-      <details class="settings-section settings-group">
-        <summary>Stores</summary>
-        <div class="settings-store">
-          <select id="settings-destination" aria-label="Store to manage" disabled></select>
-          <button type="button" id="new-list" class="icon-button new-list" aria-label="New shopping list" title="New shopping list" data-icon="plus"></button>
-          <button type="button" id="edit-list" class="icon-button" aria-label="Edit selected store" title="Edit selected store" data-icon="pencil" disabled></button>
-          <button type="button" id="remove-list" class="icon-button" aria-label="Remove selected store" title="Remove selected store" data-icon="trash-2" hidden></button>
+      <header class="settings-header">
+        <div class="dialog-heading">
+          <div class="settings-identity">
+            <img src="/app-icon.png" alt="" width="48" height="48">
+            <div><h2 id="settings-title">Settings</h2><p id="app-version"></p></div>
+          </div>
+          <button type="button" data-close aria-label="Close settings" data-icon="x"></button>
         </div>
-      </details>
-      <details class="settings-section settings-group">
-        <summary>Google Keep <span id="home-assistant-status"></span></summary>
-        <form id="home-assistant-form">
-          <div id="home-assistant-controls" hidden>
-            <label class="field-label" for="home-assistant-mode">Checklist layout</label>
-            <select id="home-assistant-mode">
-              <option value="shared">One checklist with store headings</option>
-              <option value="separate">Separate checklists</option>
+        <div class="settings-tabs" role="tablist" aria-label="Settings categories">
+          <button type="button" id="settings-scan-tab" role="tab" aria-selected="true" aria-controls="settings-scan"><span data-icon="scan-line"></span>Scan</button>
+          <button type="button" id="settings-audio-tab" role="tab" aria-selected="false" aria-controls="settings-audio" tabindex="-1"><span data-icon="volume-2"></span>Audio</button>
+          <button type="button" id="settings-stores-tab" role="tab" aria-selected="false" aria-controls="settings-stores" tabindex="-1"><span data-icon="store"></span>Stores</button>
+          <button type="button" id="settings-sync-tab" role="tab" aria-selected="false" aria-controls="settings-sync" tabindex="-1"><span data-icon="refresh-cw"></span>Connect</button>
+          <button type="button" id="settings-theme-tab" role="tab" aria-selected="false" aria-controls="settings-theme" tabindex="-1"><span data-icon="palette"></span>Theme</button>
+        </div>
+      </header>
+      <section id="settings-scan" class="settings-panel" role="tabpanel" aria-labelledby="settings-scan-tab">
+        <section class="settings-section">
+          <h3>Detection</h3>
+          <label class="check-setting"><span>Automatic barcode only</span><input type="checkbox" id="auto-barcode-only"></label>
+          <div class="setting-row">
+            <label for="auto-add-delay">Auto-add after</label>
+            <div class="delay-setting"><input id="auto-add-delay" type="number" min="0" step="any" inputmode="decimal" aria-describedby="delay-hint"><span id="delay-hint">sec · 0 off</span></div>
+          </div>
+        </section>
+        <section class="settings-section">
+          <h3>Camera</h3>
+          <label class="check-setting"><span>Start camera on Scan</span><input type="checkbox" id="camera-auto"></label>
+          <label class="check-setting"><span>Flashlight at startup</span><input type="checkbox" id="flashlight-default"></label>
+          <label class="check-setting"><span>Keep screen awake</span><input type="checkbox" id="keep-awake"></label>
+        </section>
+      </section>
+      <section id="settings-audio" class="settings-panel" role="tabpanel" aria-labelledby="settings-audio-tab" hidden>
+        <section class="settings-section">
+          <h3>Voice and feedback</h3>
+          <label class="check-setting"><span>Voice entry</span><input type="checkbox" id="voice-input"></label>
+          <label class="check-setting"><span>Confirmation chime</span><input type="checkbox" id="ding-feedback"></label>
+          <label class="check-setting"><span>Spoken confirmations</span><input type="checkbox" id="spoken-feedback"></label>
+        </section>
+      </section>
+      <section id="settings-stores" class="settings-panel" role="tabpanel" aria-labelledby="settings-stores-tab" hidden>
+        <section class="settings-section">
+          <h3>Manage stores</h3>
+          <div class="settings-store">
+            <select id="settings-destination" aria-label="Store to manage" disabled></select>
+            <button type="button" id="new-list" class="icon-button new-list" aria-label="New shopping list" title="New shopping list" data-icon="plus"></button>
+            <button type="button" id="edit-list" class="icon-button" aria-label="Edit selected store" title="Edit selected store" data-icon="pencil" disabled></button>
+            <button type="button" id="remove-list" class="icon-button" aria-label="Remove selected store" title="Remove selected store" data-icon="trash-2" hidden></button>
+          </div>
+        </section>
+      </section>
+      <section id="settings-sync" class="settings-panel" role="tabpanel" aria-labelledby="settings-sync-tab" hidden>
+        <details class="settings-section settings-group">
+          <summary><span data-icon="list-checks" class="settings-summary-icon"></span><span>Google Keep</span><span class="settings-status" id="home-assistant-status"></span></summary>
+          <form id="home-assistant-form">
+            <div id="home-assistant-controls" hidden>
+              <label class="field-label" for="home-assistant-mode">Checklist layout</label>
+              <select id="home-assistant-mode">
+                <option value="shared">One checklist with store headings</option>
+                <option value="separate">Separate checklists</option>
+              </select>
+              <div id="home-assistant-store-field" hidden>
+                <label class="field-label" for="home-assistant-store">Store list</label>
+                <select id="home-assistant-store"></select>
+              </div>
+              <label class="field-label" for="home-assistant-entity">To-do entity ID</label>
+              <input id="home-assistant-entity" placeholder="todo.groceries" maxlength="155" autocomplete="off" spellcheck="false">
+              <div id="home-assistant-token-field">
+                <label class="field-label" for="home-assistant-token">Home Assistant access token</label>
+                <input type="password" id="home-assistant-token" maxlength="2048" autocomplete="off">
+              </div>
+              <div class="dialog-actions">
+                <button type="submit" class="primary-button" id="save-home-assistant">Connect list</button>
+                <button type="button" class="secondary-button" id="remove-home-assistant" hidden>Disconnect</button>
+              </div>
+            </div>
+            <p class="field-hint" id="home-assistant-hint"></p>
+            <p class="field-hint" id="home-assistant-message" role="status"></p>
+            <a class="text-button" href="https://my.home-assistant.io/redirect/hacs_repository/?owner=watkins-matt&amp;repository=home-assistant-google-keep-sync&amp;category=integration" target="_blank" rel="noopener noreferrer">Open Google Keep Sync in HACS <span data-icon="external-link"></span></a>
+          </form>
+        </details>
+        <details class="settings-section settings-group">
+          <summary><span data-icon="sparkles" class="settings-summary-icon"></span><span>Gemini</span><span class="settings-status" id="gemini-status"></span></summary>
+          <form id="gemini-form">
+            <p>When local recognition can’t name an item, Gemini checks one photo.</p>
+            <div id="gemini-controls">
+              <label class="field-label" for="gemini-key">Google AI Studio API key</label>
+              <input type="password" id="gemini-key" autocomplete="off" spellcheck="false" autocapitalize="none" autocorrect="off">
+              <div class="dialog-actions">
+                <button type="submit" class="primary-button" id="save-gemini">Connect</button>
+                <button type="button" class="secondary-button" id="remove-gemini" hidden>Disconnect</button>
+                <a class="text-button" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">Get a key <span data-icon="external-link"></span></a>
+              </div>
+            </div>
+            <p class="field-hint" id="gemini-message" role="status"></p>
+          </form>
+        </details>
+      </section>
+      <section id="settings-theme" class="settings-panel" role="tabpanel" aria-labelledby="settings-theme-tab" hidden>
+        <section class="settings-section">
+          <div class="setting-row">
+            <label for="app-theme">App theme</label>
+            <select id="app-theme">
+              <option value="system">System</option>
+              <option value="light">Light</option>
+              <option value="dark">Dark</option>
             </select>
-            <div id="home-assistant-store-field" hidden>
-              <label class="field-label" for="home-assistant-store">Store list</label>
-              <select id="home-assistant-store"></select>
-            </div>
-            <label class="field-label" for="home-assistant-entity">To-do entity ID</label>
-            <input id="home-assistant-entity" placeholder="todo.groceries" maxlength="155" autocomplete="off" spellcheck="false">
-            <div id="home-assistant-token-field">
-              <label class="field-label" for="home-assistant-token">Home Assistant access token</label>
-              <input type="password" id="home-assistant-token" maxlength="2048" autocomplete="off">
-            </div>
-            <div class="dialog-actions">
-              <button type="submit" class="primary-button" id="save-home-assistant">Connect list</button>
-              <button type="button" class="secondary-button" id="remove-home-assistant" hidden>Disconnect</button>
-            </div>
           </div>
-          <p class="field-hint" id="home-assistant-hint"></p>
-          <p class="field-hint" id="home-assistant-message" role="status"></p>
-          <a class="text-button" href="https://my.home-assistant.io/redirect/hacs_repository/?owner=watkins-matt&amp;repository=home-assistant-google-keep-sync&amp;category=integration" target="_blank" rel="noopener noreferrer">Open Google Keep Sync in HACS <span data-icon="external-link"></span></a>
-        </form>
-      </details>
-      <details class="settings-section settings-group">
-        <summary>Gemini <span id="gemini-status"></span></summary>
-        <form id="gemini-form">
-          <p>When local recognition can’t name an item, Gemini checks one photo.</p>
-          <div id="gemini-controls">
-            <label class="field-label" for="gemini-key">Google AI Studio API key</label>
-            <input type="password" id="gemini-key" autocomplete="off" spellcheck="false" autocapitalize="none" autocorrect="off">
-            <div class="dialog-actions">
-              <button type="submit" class="primary-button" id="save-gemini">Connect</button>
-              <button type="button" class="secondary-button" id="remove-gemini" hidden>Disconnect</button>
-              <a class="text-button" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">Get a key <span data-icon="external-link"></span></a>
-            </div>
-          </div>
-          <p class="field-hint" id="gemini-message" role="status"></p>
-        </form>
-      </details>
+        </section>
+      </section>
     </div>
   </dialog>
 

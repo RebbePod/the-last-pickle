@@ -1,3 +1,8 @@
+# 0.1.23
+
+- Organize Settings into Scan, Audio, Stores, Connect, and Theme tabs.
+- Save scanner preferences on the server so the auto-add delay, voice entry, and other settings carry over to a fresh browser. Import existing browser preferences and keep each device's selected store separate.
+
 # 0.1.22
 
 - Widen the swipeable store strip and move the add-store button out of it.

@@ -7,7 +7,7 @@ import { appUrl } from './paths.js';
 import { version } from '../package.json';
 import { createSteadyFrameDetector, sampleFrame } from './steady-frame.js';
 
-const icons = import.meta.glob('/node_modules/lucide-static/icons/{barcode,camera,check,chevron-down,external-link,flashlight,image,keyboard,list-checks,mic,pencil,plus,refresh-cw,scan-line,scan-text,settings-2,shopping-basket,store,trash-2,volume-2,volume-x,x}.svg', {
+const icons = import.meta.glob('/node_modules/lucide-static/icons/{barcode,camera,check,chevron-down,external-link,flashlight,image,keyboard,list-checks,mic,palette,pencil,plus,refresh-cw,scan-line,scan-text,settings-2,shopping-basket,sparkles,store,trash-2,volume-2,volume-x,x}.svg', {
   eager: true, query: '?raw', import: 'default',
 });
 const icon = name => icons[`/node_modules/lucide-static/icons/${name}.svg`] || '';
@@ -44,26 +44,38 @@ const homeAssistantPanel = homeAssistantIngress && referringPage?.origin === loc
   && /^\/(?:[a-z0-9]+_)?last_pickle\/?$/.test(referringPage.pathname)
   ? referringPage.origin + referringPage.pathname : '';
 
+const preferenceDefaults = {
+  ding: true, speak: false, voice: false, awake: true, flashlight: false,
+  autoCamera: true, theme: 'system', barcodeOnly: false, autoAddSeconds: 5,
+};
+const pendingPreferences = {};
+const browserPreferences = readSettings();
+let settings = { ...preferenceDefaults, ...browserPreferences, ...pendingPreferences };
+let preferenceRevision = -1;
+let preferenceValues;
+let savingPreferences = false;
+
 function readSettings() {
-  const defaults = { ding: true, speak: false, voice: false, awake: true, flashlight: false, autoCamera: true, theme: 'system', barcodeOnly: false, autoAddSeconds: 5 };
   try {
     const current = localStorage.getItem('pantry.preferences');
     if (current) {
-      const { liveItems, autoAddDelay, ...preferences } = JSON.parse(current);
-      const autoAddSeconds = autoAddDelay === undefined || autoAddDelay === 10 ? defaults.autoAddSeconds : autoAddDelay;
-      return { ...defaults, autoAddSeconds, barcodeOnly: liveItems === false, ...preferences };
+      const { liveItems, autoAddDelay, pending, ...preferences } = JSON.parse(current);
+      for (const [key, value] of Object.entries(pending || {})) {
+        if (Object.hasOwn(preferenceDefaults, key)) pendingPreferences[key] = value;
+      }
+      if (typeof liveItems === 'boolean' && !Object.hasOwn(preferences, 'barcodeOnly')) preferences.barcodeOnly = !liveItems;
+      if (Number.isFinite(autoAddDelay) && autoAddDelay >= 0 && !Object.hasOwn(preferences, 'autoAddSeconds')) {
+        preferences.autoAddSeconds = autoAddDelay;
+      }
+      return preferences;
     }
     const old = JSON.parse(localStorage.getItem('pantry.settings') || '{}');
-    const migrated = { ...defaults, destination: old.destination, awake: old.awake ?? true };
-    localStorage.setItem('pantry.preferences', JSON.stringify(migrated));
-    localStorage.removeItem('pantry.settings');
-    return migrated;
+    return typeof old.awake === 'boolean' ? { destination: old.destination, awake: old.awake } : { destination: old.destination };
   } catch {
-    return defaults;
+    return {};
   }
 }
 
-let settings = readSettings();
 let selected = settings.destination || 'groceries';
 let state = { revision: -1, lists: [], items: [] };
 let connection = 'connecting';
@@ -101,9 +113,65 @@ let lastSeen = 0;
 let lastLiveGemini = -Infinity;
 const liveGeminiInterval = 12_000;
 
-function saveSettings() {
-  try { localStorage.setItem('pantry.preferences', JSON.stringify(settings)); }
-  catch { /* Some browser privacy modes disallow persistent settings. */ }
+function cachePreferences() {
+  try {
+    localStorage.setItem('pantry.preferences', JSON.stringify({ ...settings, pending: pendingPreferences }));
+    localStorage.removeItem('pantry.settings');
+  } catch { /* Some browser privacy modes disallow persistent settings. */ }
+}
+
+function saveSettings(preference) {
+  if (preference) pendingPreferences[preference] = settings[preference];
+  cachePreferences();
+  if (preference) void syncPreferences();
+}
+
+function applyPreferences(snapshot) {
+  if (snapshot.revision >= preferenceRevision) {
+    preferenceRevision = snapshot.revision;
+    preferenceValues = snapshot.values;
+  }
+  const next = { ...settings, ...preferenceValues, ...pendingPreferences };
+  const changed = Object.keys(preferenceDefaults).filter(key => settings[key] !== next[key]);
+  settings = next;
+  if (!changed.length) return;
+  renderPreferences();
+  if (changed.includes('voice') && !settings.voice) stopVoice();
+  if (changed.includes('autoCamera') && settings.autoCamera) autoCameraAttempted = false;
+  if (changed.includes('barcodeOnly')) {
+    steadyFrame.reset();
+    if (stream && !settings.barcodeOnly) void prepareLabelReader().catch(() => {});
+  }
+  applyTheme();
+  updateScanner();
+  void keepAwake();
+}
+
+async function syncPreferences() {
+  if (savingPreferences || !preferenceValues || connection !== 'online') return;
+  const changes = Object.entries(pendingPreferences);
+  const values = changes.length ? Object.fromEntries(changes)
+    : Object.fromEntries(Object.entries(browserPreferences).filter(([key, value]) =>
+      Object.hasOwn(preferenceDefaults, key) && !Object.hasOwn(preferenceValues, key)
+      && value !== undefined && value !== preferenceDefaults[key]));
+  if (!Object.keys(values).length) return;
+  savingPreferences = true;
+  try {
+    const snapshot = await request('/api/preferences', {
+      method: 'PATCH', body: { values, ifMissing: !changes.length },
+    });
+    for (const [key, value] of changes) {
+      if (pendingPreferences[key] === value) delete pendingPreferences[key];
+    }
+    applyPreferences(snapshot);
+    cachePreferences();
+  } catch {
+    // Keep local changes queued for the next successful state refresh.
+    return;
+  } finally {
+    savingPreferences = false;
+  }
+  if (Object.keys(pendingPreferences).length || changes.length) void syncPreferences();
 }
 
 const preferredTheme = matchMedia('(prefers-color-scheme: dark)');
@@ -495,6 +563,11 @@ function openLogin() {
 let openedConnectedLists = false;
 
 function applyState(next) {
+  if (next.preferences) {
+    applyPreferences(next.preferences);
+    cachePreferences();
+    void syncPreferences();
+  }
   if (next.revision < state.revision) return;
   state = next;
   if (!state.lists.some(list => list.id === selected)) {
@@ -1438,6 +1511,32 @@ $('item-dialog').addEventListener('close', () => {
 window.visualViewport?.addEventListener('resize', positionEntryDialogs);
 window.visualViewport?.addEventListener('scroll', positionEntryDialogs);
 new ResizeObserver(layoutCountdownRing).observe($('auto-add-ring'));
+const settingsTabs = [...document.querySelectorAll('.settings-tabs [role="tab"]')];
+function selectSettingsTab(tab) {
+  for (const option of settingsTabs) {
+    const active = option === tab;
+    option.setAttribute('aria-selected', active);
+    option.tabIndex = active ? 0 : -1;
+    $(option.getAttribute('aria-controls')).hidden = !active;
+  }
+  $('settings-dialog').scrollTop = 0;
+}
+
+for (const [index, tab] of settingsTabs.entries()) {
+  tab.addEventListener('click', () => selectSettingsTab(tab));
+  tab.addEventListener('keydown', event => {
+    const next = {
+      ArrowLeft: (index + settingsTabs.length - 1) % settingsTabs.length,
+      ArrowRight: (index + 1) % settingsTabs.length,
+      Home: 0, End: settingsTabs.length - 1,
+    }[event.key];
+    if (typeof next !== 'number') return;
+    event.preventDefault();
+    selectSettingsTab(settingsTabs[next]);
+    settingsTabs[next].focus();
+  });
+}
+
 $('open-settings').addEventListener('click', () => {
   $('gemini-message').textContent = '';
   $('gemini-key').value = '';
@@ -1460,16 +1559,17 @@ function setConfirmationChime(enabled) {
   settings.ding = enabled;
   $('ding-feedback').checked = enabled;
   if (enabled) prepareChime();
-  saveSettings();
+  saveSettings('ding');
   updateScanner();
 }
 
 $('ding-feedback').checked = settings.ding;
 $('ding-feedback').addEventListener('change', event => setConfirmationChime(event.currentTarget.checked));
-for (const [id, preference] of Object.entries({
+const preferenceControls = {
   'voice-input': 'voice', 'spoken-feedback': 'speak', 'keep-awake': 'awake',
   'flashlight-default': 'flashlight', 'camera-auto': 'autoCamera', 'auto-barcode-only': 'barcodeOnly',
-})) {
+};
+for (const [id, preference] of Object.entries(preferenceControls)) {
   const control = $(id);
   control.checked = settings[preference];
   control.addEventListener('change', () => {
@@ -1480,7 +1580,7 @@ for (const [id, preference] of Object.entries({
       if (stream && !settings.barcodeOnly) void prepareLabelReader().catch(() => {});
     }
     if (preference === 'autoCamera' && control.checked) autoCameraAttempted = false;
-    saveSettings();
+    saveSettings(preference);
     updateScanner();
     void keepAwake();
   });
@@ -1496,14 +1596,20 @@ delayControl.addEventListener('change', () => {
     return;
   }
   settings.autoAddSeconds = delay;
-  saveSettings();
+  saveSettings('autoAddSeconds');
 });
 themeControl.value = settings.theme;
 themeControl.addEventListener('change', () => {
   settings.theme = themeControl.value;
   applyTheme();
-  saveSettings();
+  saveSettings('theme');
 });
+function renderPreferences() {
+  $('ding-feedback').checked = settings.ding;
+  for (const [id, preference] of Object.entries(preferenceControls)) $(id).checked = settings[preference];
+  if (document.activeElement !== delayControl) delayControl.value = String(settings.autoAddSeconds);
+  themeControl.value = settings.theme;
+}
 preferredTheme.addEventListener('change', applyTheme);
 applyTheme();
 function renderGeminiSettings() {
