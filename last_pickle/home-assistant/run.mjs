@@ -12,6 +12,7 @@ Object.assign(process.env, {
   HOST: '0.0.0.0',
   PORT: '8099',
   PANTRY_DATA_FILE: '/data/last-pickle.json',
+  PANTRY_SECRETS_FILE: '/config/.last-pickle',
   PANTRY_VISION_MODEL_DIR: '/data/models/clip',
   PANTRY_DISABLE_LOCAL_VISION: options.local_photo_recognition === false ? '1' : '0',
   PANTRY_HA_INGRESS: '1',

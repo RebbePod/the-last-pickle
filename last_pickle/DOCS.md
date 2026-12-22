@@ -6,7 +6,7 @@ The Last Pickle runs a grocery scanner inside Home Assistant OS. It supports 64-
 
 1. Add this source repository in **Settings → Apps → App store → ⋮ → Repositories**.
 2. Install **The Last Pickle** from the new repository, then select **Start** and **Open Web UI**. The local photo model downloads in the background after startup. Barcode and label scanning work while it downloads.
-3. For Google Keep, install [Google Keep Sync](https://github.com/watkins-matt/home-assistant-google-keep-sync) through HACS and select your checklists. Copy each `todo.*` entity ID from **Settings → Devices & services → Google Keep Sync → Entities**. In **The Last Pickle → Settings → Google Keep via Home Assistant**, choose a **Store list**, enter its entity ID, then select **Connect list**. Repeat for the other stores. You can add stores with the **+** button beside **Shopping list**.
+3. For one Google Keep checklist, install [Google Keep Sync](https://github.com/watkins-matt/home-assistant-google-keep-sync) 1.3.0 or later through HACS. Select the checklist and turn off Auto Sort in the integration settings. Copy its `todo.*` entity ID from **Settings → Devices & services → Google Keep Sync → Entities**. In **The Last Pickle → Settings → Google Keep via Home Assistant**, choose **One checklist with store headings**, enter the entity ID, and select **Connect list**.
 4. Open Home Assistant over HTTPS on your phone and allow camera access. If the companion app or sidebar frame does not offer it, select the app's open-in-new-tab button in your browser.
 
 For a local install, copy the `last_pickle` folder into Home Assistant's `local_apps` folder and refresh the App Store. A local app archive can be built by running `npm run package:ha` inside `last_pickle`.
@@ -14,5 +14,9 @@ For a local install, copy the `last_pickle` folder into Home Assistant's `local_
 On supported phones, tap the flashlight icon in the live scanner to toggle the light. To start with it on, enable **Turn flashlight on when camera starts** under **Settings → Camera and sound** on that phone.
 
 Connected stores display the open and completed items in Home Assistant. Additions, check-offs, and removals sync both ways. New items from The Last Pickle are sent after the 15-second Undo window. If you upgraded from a single connection, that connection is linked to **Groceries**. The app uses the built-in Supervisor credential and opens through Home Assistant's authenticated sidebar.
+
+In a shared checklist, name each top-level heading to match its store in the app. New scans go underneath that heading, which the app creates when needed. Ungrouped items appear in Groceries, or in the first store if Groceries is removed. Use **+** to add a store and the trash button to remove the selected store from the app. Its Keep section and local items are kept. Add the store again by name to restore it. **Separate checklists** remains available for existing per-store connections. Switching layouts leaves items in their original checklists.
+
+The Gemini key is saved in the app's Home Assistant configuration folder. Keep that folder when reinstalling the same app, or restore it from a Home Assistant backup. Home Assistant supplies a fresh Supervisor credential when the app starts. Standalone installations can keep the Gemini key and Home Assistant token by reusing their existing data path or setting `PANTRY_SECRETS_FILE` to a persistent private path prefix.
 
 Barcode images and OCR stay in the browser. Local appearance recognition runs on Home Assistant. The model uses about 156 MB of app storage, persists across app restarts, and can be disabled with the `local_photo_recognition` app option. Previously unseen barcode numbers go to Open Food Facts. Google Gemini is optional.

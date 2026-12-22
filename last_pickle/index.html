@@ -66,6 +66,7 @@
           <div class="list-heading-icon" data-icon="shopping-basket"></div>
           <div class="list-heading-text"><h2 id="list-heading">Shopping list</h2></div>
           <button type="button" id="new-list" class="icon-button new-list" aria-label="New shopping list" title="New shopping list" data-icon="plus"></button>
+          <button type="button" id="remove-list" class="icon-button" aria-label="Remove selected store" title="Remove selected store" data-icon="trash-2" hidden></button>
         </div>
         <div class="destination">
           <div class="select-wrap">
@@ -157,10 +158,16 @@
       </form>
       <form id="home-assistant-form" class="settings-section">
         <h3>Google Keep via Home Assistant <span id="home-assistant-status"></span></h3>
-        <p>Connect each store to its Home Assistant to-do list.</p>
         <div id="home-assistant-controls" hidden>
-          <label class="field-label" for="home-assistant-store">Store list</label>
-          <select id="home-assistant-store"></select>
+          <label class="field-label" for="home-assistant-mode">Checklist layout</label>
+          <select id="home-assistant-mode">
+            <option value="shared">One checklist with store headings</option>
+            <option value="separate">Separate checklists</option>
+          </select>
+          <div id="home-assistant-store-field" hidden>
+            <label class="field-label" for="home-assistant-store">Store list</label>
+            <select id="home-assistant-store"></select>
+          </div>
           <label class="field-label" for="home-assistant-entity">To-do entity ID</label>
           <input id="home-assistant-entity" placeholder="todo.groceries" maxlength="155" autocomplete="off" spellcheck="false">
           <div id="home-assistant-token-field">

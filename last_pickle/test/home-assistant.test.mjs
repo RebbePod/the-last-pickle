@@ -6,7 +6,7 @@ import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { test } from 'node:test';
-import { createHomeAssistant, sendToHomeAssistant } from '../home-assistant.mjs';
+import { createHomeAssistant, sendToHomeAssistant, sendToSharedChecklist } from '../home-assistant.mjs';
 
 const entity = 'todo.shared_groceries';
 const warehouse = 'todo.shared_warehouse';
@@ -50,9 +50,29 @@ test('a blocked Home Assistant address differs from an invalid token', async () 
   await assert.rejects(client('Redirecting', 302).items(entity), /redirected the API request/);
 });
 
-async function startApp(file, address) {
+test('the first scan for a store creates its Keep heading and nests the scan', async () => {
+  const items = [];
+  const children = {};
+  const client = {
+    async sharedItems() { return { items, children, canIndent: true }; },
+    async append(_entity, name) { items.push({ uid: String(items.length), summary: name, status: 'needs_action' }); },
+    async indent(_entity, uid, parent) { children[parent] = [uid]; },
+  };
+  const job = { entity, name: 'Oranges' };
+  const first = await sendToSharedChecklist(job, client, 'Walmart', baseline => {
+    assert.deepEqual(baseline, []);
+    return true;
+  }, () => true);
+  const retry = await sendToSharedChecklist({ ...job, baseline: [] }, client, 'Walmart', () => assert.fail(), () => true);
+  assert.equal(first.uid, retry.uid);
+  assert.deepEqual(items.map(item => item.summary), ['Walmart', 'Oranges']);
+  assert.deepEqual(children, { 0: [first.uid] });
+});
+
+async function startApp(file, address, secretsFile = '') {
   const app = spawn(process.execPath, ['server.mjs', '--demo'], {
-    env: { ...process.env, HOST: '127.0.0.1', PORT: '0', PANTRY_DATA_FILE: file, PANTRY_HA_URL: address, PANTRY_HA_TOKEN: '' },
+    env: { ...process.env, HOST: '127.0.0.1', PORT: '0', PANTRY_DATA_FILE: file, PANTRY_HA_URL: address, PANTRY_HA_TOKEN: '',
+      PANTRY_SECRETS_FILE: secretsFile, PANTRY_GEMINI_KEY: '' },
   });
   const line = await Promise.race([
     once(app.stdout, 'data').then(([data]) => String(data)),
@@ -197,6 +217,142 @@ test('store lists mirror Home Assistant and restore unsent changes from a prior 
     const unlinked = await api('/api/home-assistant', 'DELETE', { listId: 'costco' });
     assert.deepEqual(unlinked.homeAssistant.bindings, { groceries: entity });
     assert.deepEqual(warehouseItems.map(item => item.summary), ['Water', 'Brown Rice']);
+  } finally {
+    await app?.stop();
+    await new Promise(resolve => mock.close(resolve));
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test('shared checklist nests items by store and retains credentials with fresh install data', { timeout: 30000 }, async () => {
+  await mkdir('data', { recursive: true });
+  const directory = await mkdtemp(join('data', 'ha-shared-test-'));
+  const file = join(directory, 'pantry.json');
+  const secrets = join(directory, 'config', '.last-pickle');
+  const open = 'needs_action';
+  const items = [
+    { uid: 'heading', summary: 'Costco', status: open },
+    { uid: 'costco-milk', summary: 'Milk', status: 'completed' },
+    { uid: 'loose-milk', summary: 'Milk', status: open },
+    { uid: 'loose-eggs', summary: 'Eggs', status: open },
+  ];
+  const children = { heading: ['costco-milk'] };
+  let nextUid = 1;
+  let rejectIndent = true;
+  const mock = createServer(async (request, response) => {
+    assert.equal(request.headers.authorization, `Bearer ${token}`);
+    response.setHeader('Content-Type', 'application/json');
+    if (request.url === '/api/services') {
+      return response.end(JSON.stringify([{ domain: 'google_keep_sync', services: { indent_item: {} } }]));
+    }
+    if (request.url === '/api/states/' + entity) {
+      return response.end(JSON.stringify({ attributes: { item_children: children, supported_features: 15 } }));
+    }
+    const chunks = [];
+    for await (const part of request) chunks.push(part);
+    const body = JSON.parse(Buffer.concat(chunks));
+    assert.equal(body.entity_id, entity);
+    if (request.url.startsWith('/api/services/todo/get_items')) {
+      return response.end(JSON.stringify({ service_response: { [entity]: { items } } }));
+    }
+    if (request.url.endsWith('/add_item')) {
+      items.push({ uid: `new-${nextUid++}`, summary: body.item, status: open });
+    } else if (request.url.endsWith('/indent_item')) {
+      assert.ok(items.some(item => item.uid === body.item));
+      assert.equal(body.under, 'heading');
+      if (rejectIndent) {
+        rejectIndent = false;
+        response.statusCode = 500;
+        return response.end('{}');
+      }
+      children[body.under].push(body.item);
+    } else if (request.url.endsWith('/update_item')) {
+      items.find(item => item.uid === body.item).status = body.status;
+    } else if (request.url.endsWith('/remove_item')) {
+      items.splice(items.findIndex(item => item.uid === body.item), 1);
+      for (const [uid, entries] of Object.entries(children)) children[uid] = entries.filter(item => item !== body.item);
+    } else {
+      assert.fail(`Unexpected mock request ${request.url}`);
+    }
+    response.end('[]');
+  });
+  mock.listen(0, '127.0.0.1');
+  await once(mock, 'listening');
+  const address = `http://127.0.0.1:${mock.address().port}`;
+  let app;
+  async function api(path, method = 'GET', body) {
+    const response = await fetch(app.base + path, {
+      method, ...(body ? { body: JSON.stringify(body), headers: { 'Content-Type': 'application/json' } } : {}),
+    });
+    const content = await response.text();
+    assert.equal(response.status, 200, content);
+    assert.ok(!content.includes(token) && !content.includes('private-test-gemini-key'));
+    return JSON.parse(content);
+  }
+  async function until(condition) {
+    for (let attempt = 0; attempt < 45; attempt++) {
+      const state = await api('/api/state');
+      if (condition(state)) return state;
+      await sleep(200);
+    }
+    assert.fail('Shared checklist did not reconcile');
+  }
+  async function retryImmediately() {
+    await app.stop();
+    app = undefined;
+    const saved = JSON.parse(await readFile(file, 'utf8'));
+    saved.haQueue[0].readyAt = 0;
+    await writeFile(file, JSON.stringify(saved));
+    app = await startApp(file, address, secrets);
+  }
+  try {
+    await writeFile(file + '.gemini', 'private-test-gemini-key');
+    await writeFile(file + '.home-assistant', JSON.stringify({ address, token }));
+    await writeFile(file, JSON.stringify({
+      revision: 0, items: [], catalog: {},
+      lists: [{ id: 'groceries', name: 'Groceries' }, { id: 'costco', name: 'Costco' }],
+    }));
+    app = await startApp(file, address, secrets);
+    const connected = await api('/api/home-assistant', 'PUT', { shared: true, entity });
+    assert.equal(connected.gemini, 'connected');
+    assert.deepEqual(connected.items.map(item => [item.listId, item.name, item.checked]), [
+      ['groceries', 'Milk', false], ['groceries', 'Eggs', false], ['costco', 'Milk', true],
+    ]);
+    const added = await api('/api/items', 'POST', { listId: 'costco', name: 'Eggs' });
+    await retryImmediately();
+    await until(state => state.homeAssistant.errors.costco);
+    assert.equal(items.filter(item => item.summary === 'Eggs').length, 2);
+    await retryImmediately();
+    const synced = await until(state => state.homeAssistant.pending === 0);
+    assert.equal(synced.items.find(item => item.id === added.item.id).listId, 'costco');
+    assert.deepEqual(children.heading, ['costco-milk', 'new-1']);
+    assert.equal(items.filter(item => item.summary === 'Eggs').length, 2);
+
+    items.find(item => item.uid === 'new-1').summary = 'Brown eggs';
+    await until(state => state.items.some(item => item.id === added.item.id && item.name === 'Brown eggs'));
+    await api('/api/items/' + added.item.id, 'PATCH', { checked: true });
+    await until(state => state.homeAssistant.pending === 0);
+    assert.equal(items.find(item => item.uid === 'new-1').status, 'completed');
+    assert.equal(items.find(item => item.uid === 'loose-eggs').status, open);
+
+    await api('/api/lists', 'DELETE', { listId: 'costco' });
+    assert.deepEqual(children.heading, ['costco-milk', 'new-1']);
+    const restored = await api('/api/lists', 'POST', { name: 'Costco' });
+    assert.equal(restored.list.id, 'costco');
+    const refreshed = await until(state => state.items.some(item => item.name === 'Brown eggs'));
+    await api('/api/items/' + refreshed.items.find(item => item.name === 'Brown eggs').id, 'DELETE', {});
+    await until(state => state.homeAssistant.pending === 0);
+    assert.deepEqual(children.heading, ['costco-milk']);
+    assert.ok(items.some(item => item.uid === 'loose-eggs'));
+
+    await api('/api/home-assistant', 'DELETE', { shared: true });
+    await app.stop();
+    app = undefined;
+    app = await startApp(join(directory, 'reinstalled.json'), address, secrets);
+    const fresh = await api('/api/state');
+    assert.equal(fresh.gemini, 'connected');
+    assert.equal(fresh.homeAssistant.configured, true);
+    await api('/api/home-assistant', 'PUT', { shared: true, entity });
   } finally {
     await app?.stop();
     await new Promise(resolve => mock.close(resolve));

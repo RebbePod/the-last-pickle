@@ -1,0 +1,5 @@
+# 0.1.4
+
+- Connect one Google Keep checklist and group scans under store headings. Requires Google Keep Sync 1.3.0 or later with Auto Sort off.
+- Add or remove stores in the app. Re-add a store by name to restore it.
+- Keep the Gemini key across reinstalls that retain the Home Assistant app configuration folder. Home Assistant supplies the app with its Supervisor credential at startup.

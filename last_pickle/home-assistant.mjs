@@ -1,6 +1,7 @@
 const entityPattern = /^todo\.[a-z0-9_]{1,150}$/;
 export const isTodoEntity = value => typeof value === 'string' && entityPattern.test(value);
 export const undoWindow = 15_000;
+const moveTodoItemFeature = 8;
 
 const titleKey = value => typeof value === 'string' ? value.trim().replace(/\s+/gu, ' ').toLowerCase() : '';
 
@@ -12,14 +13,14 @@ export function createHomeAssistant({ address, token, send = fetch }) {
   }
   base.pathname = base.pathname.replace(/\/*$/, '/');
 
-  async function action(name, entity, data = {}, returnsData = false) {
-    const url = new URL(`api/services/todo/${name}${returnsData ? '?return_response' : ''}`, base);
+  async function request(path, data) {
+    const url = new URL(path, base);
     let response;
     try {
       response = await send(url, {
-        method: 'POST', redirect: 'manual',
+        method: data ? 'POST' : 'GET', redirect: 'manual',
         headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ entity_id: entity, ...data }),
+        body: data ? JSON.stringify(data) : undefined,
         signal: AbortSignal.timeout(8000),
       });
     } catch {
@@ -40,6 +41,10 @@ export function createHomeAssistant({ address, token, send = fetch }) {
     return response;
   }
 
+  function action(name, entity, data, returnsData = false) {
+    return request(`api/services/todo/${name}${returnsData ? '?return_response' : ''}`, { entity_id: entity, ...data });
+  }
+
   return {
     async items(entity) {
       const response = await action('get_items', entity, { status: ['needs_action', 'completed'] }, true);
@@ -56,6 +61,24 @@ export function createHomeAssistant({ address, token, send = fetch }) {
     },
     async remove(entity, uid) {
       await action('remove_item', entity, { item: uid });
+    },
+    async sharedItems(entity, verify = false) {
+      if (verify) {
+        const services = await (await request('api/services')).json();
+        if (!services.some(domain => domain.domain === 'google_keep_sync' && domain.services?.indent_item)) {
+          throw new Error('Shared checklists need Google Keep Sync 1.3.0 or later.');
+        }
+      }
+      const items = await this.items(entity);
+      const { attributes } = await (await request(`api/states/${entity}`)).json();
+      const children = attributes?.item_children;
+      if (!children || typeof children !== 'object' || Array.isArray(children)) {
+        throw new Error('Choose a checklist synced by Google Keep Sync 1.3.0 or later.');
+      }
+      return { items, children, canIndent: Boolean(attributes.supported_features & moveTodoItemFeature) };
+    },
+    async indent(entity, uid, parent) {
+      await request('api/services/google_keep_sync/indent_item', { entity_id: entity, item: uid, under: parent });
     },
   };
 }
@@ -80,4 +103,67 @@ export async function sendToHomeAssistant(job, client, recordBaseline, stillQueu
   const added = sameTitle(snapshot, job.name).find(item => item.uid && !baseline.includes(item.uid));
   if (added) return { snapshot, uid: added.uid };
   throw new Error('Home Assistant has not confirmed the item yet.');
+}
+
+export function sharedStoreItems({ items, children }, lists, archived) {
+  const stores = new Map(lists.map(list => [titleKey(list.name), list.id]));
+  const hidden = new Set(archived.map(list => titleKey(list.name)));
+  const parents = new Map(items.map(item => [item.uid, titleKey(item.summary)]));
+  const memberships = new Map(Object.entries(children).flatMap(([parent, uids]) =>
+    uids.map(uid => [uid, parent])));
+  const fallback = lists.find(list => list.id === 'groceries')?.id || lists[0].id;
+  const byStore = Object.fromEntries(lists.map(list => [list.id, []]));
+  for (const item of items) {
+    const parent = memberships.get(item.uid);
+    const name = titleKey(item.summary);
+    if (!parent && (Object.hasOwn(children, item.uid) || stores.has(name) || hidden.has(name))) continue;
+    const store = parents.get(parent);
+    if (!hidden.has(store)) byStore[stores.get(store) || fallback].push(item);
+  }
+  return byStore;
+}
+
+export async function sendToSharedChecklist(job, client, storeName, recordBaseline, stillQueued) {
+  const { entity, name } = job;
+  let snapshot = await client.sharedItems(entity);
+  if (!snapshot.canIndent) throw new Error('Turn off Auto Sort in Google Keep Sync to add items under store headings.');
+  function heading() {
+    const nested = new Set(Object.values(snapshot.children).flat());
+    const matches = sameTitle(snapshot.items, storeName).filter(item => !nested.has(item.uid)
+      && (!job.baseline || titleKey(name) !== titleKey(storeName) || job.baseline.includes(item.uid)));
+    if (matches.length > 1) throw new Error('The Keep checklist has duplicate store headings. Give each heading a unique name.');
+    return matches[0]?.uid;
+  }
+  let parent = heading();
+  if (!parent) {
+    if (!stillQueued()) return;
+    await client.append(entity, storeName);
+    snapshot = await client.sharedItems(entity);
+    parent = heading();
+    if (!parent) throw new Error('Home Assistant has not confirmed the store heading yet.');
+  }
+  const matches = () => sameTitle(snapshot.items, name);
+  const children = () => snapshot.children[parent] || [];
+  const existing = matches().find(item => children().includes(item.uid)
+    && (item.status === 'needs_action' || (job.baseline && !job.baseline.includes(item.uid))));
+  if (existing) return { snapshot, uid: existing.uid };
+  const baseline = job.baseline || matches().map(item => item.uid);
+  if (!job.baseline && !(await recordBaseline(baseline))) return;
+  if (!stillQueued()) return;
+  const findAdded = () => {
+    const nested = new Set(Object.values(snapshot.children).flat());
+    return matches().find(item => item.uid && item.uid !== parent && !baseline.includes(item.uid)
+      && !nested.has(item.uid) && !Object.hasOwn(snapshot.children, item.uid));
+  };
+  let added = findAdded();
+  if (!added) {
+    await client.append(entity, name);
+    snapshot = await client.sharedItems(entity);
+    added = findAdded();
+  }
+  if (!added) throw new Error('Home Assistant has not confirmed the item yet.');
+  await client.indent(entity, added.uid, parent);
+  snapshot = await client.sharedItems(entity);
+  if (!children().includes(added.uid)) throw new Error('Home Assistant has not confirmed the item’s store yet. Check that Auto Sort is off.');
+  return { snapshot, uid: added.uid };
 }

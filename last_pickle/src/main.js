@@ -196,7 +196,10 @@ function openLogin() {
 function applyState(next) {
   if (next.revision < state.revision) return;
   state = { ...next, routes: next.routes || defaultRoutes };
-  if (!state.lists.some(list => list.id === selected)) selected = state.lists[0]?.id;
+  if (!state.lists.some(list => list.id === selected)) {
+    selected = state.lists[0]?.id;
+    purchasedExpanded = undefined;
+  }
   $('sample-note').hidden = !state.demo || embedded;
   renderGeminiSettings();
   renderHomeAssistantSettings();
@@ -219,13 +222,14 @@ function renderLists() {
   const active = state.items.filter(item => item.listId === selected);
   const pending = active.filter(item => !item.checked);
   const purchased = active.filter(item => item.checked);
-  const showPurchased = purchasedExpanded ?? Boolean(state.homeAssistant?.bindings?.[selected]);
+  const showPurchased = purchasedExpanded ?? Boolean(state.homeAssistant?.sharedEntity || state.homeAssistant?.bindings?.[selected]);
   const key = JSON.stringify([state.lists, state.routes, selected, active, showPurchased]);
   if (key === listRenderKey) return;
   listRenderKey = key;
   const lastFocus = document.activeElement?.dataset?.focusItem;
   destinations.replaceChildren(...state.lists.map(list => new Option(list.name, list.id, false, list.id === selected)));
   const activeList = state.lists.find(list => list.id === selected);
+  $('remove-list').hidden = !activeList || state.lists.length < 2;
   const website = storeWebsite(activeList?.website || state.routes.find(rule => brandWords(rule.store) === brandWords(activeList?.name))?.website);
   $('store-website').hidden = !website;
   if (website) $('store-website').href = website;
@@ -341,6 +345,7 @@ function selectList(id) {
 
 
 function openItem({ source = 'manual', name = '', code, brand, route, description, suggestions = [], listId = selected, jpeg } = {}) {
+  if (route && state.archivedStores?.some(name => brandWords(name) === brandWords(route.store))) route = undefined;
   if (!listId && !route) {
     showToast('Wait for your shopping list to load.', { error: true });
     return;
@@ -747,13 +752,22 @@ $('list-form').addEventListener('submit', event => {
     applyState(data.state);
     selectList(data.list.id);
     $('list-dialog').close();
-    showToast(`Created ${data.list.name}.`);
+    showToast(`${data.restored ? 'Restored' : 'Created'} ${data.list.name}.`);
   });
 });
 $('new-list').addEventListener('click', () => {
   $('list-name').value = '';
   $('list-website').value = '';
   $('list-dialog').showModal();
+});
+$('remove-list').addEventListener('click', () => {
+  const list = state.lists.find(entry => entry.id === selected);
+  if (!list || !window.confirm(`Remove ${list.name} from The Last Pickle? Its items are kept. Add the same store name to bring it back.`)) return;
+  void submitWith($('remove-list'), async () => {
+    const data = await request('/api/lists', { method: 'DELETE', body: { listId: list.id } });
+    applyState(data.state);
+    showToast(`Removed ${list.name} from The Last Pickle.`);
+  });
 });
 $('type-item').addEventListener('click', () => openItem());
 $('item-name').addEventListener('input', updateSuggestionSelection);
@@ -807,6 +821,8 @@ $('open-settings').addEventListener('click', () => {
   $('gemini-key').value = '';
   $('home-assistant-message').textContent = '';
   $('home-assistant-token').value = '';
+  $('home-assistant-mode').value = state.homeAssistant?.sharedEntity || !Object.keys(state.homeAssistant?.bindings || {}).length
+    ? 'shared' : 'separate';
   renderGeminiSettings();
   renderHomeAssistantSettings();
   $('home-assistant-store').value = selected || '';
@@ -890,6 +906,11 @@ function renderHomeAssistantSettings() {
   const integration = state.homeAssistant;
   const bindings = integration?.bindings || {};
   const store = $('home-assistant-store');
+  const mode = $('home-assistant-mode');
+  if (integration?.sharedEntity) mode.value = 'shared';
+  mode.options[1].disabled = Boolean(integration?.sharedEntity);
+  const shared = mode.value === 'shared';
+  $('home-assistant-store-field').hidden = shared;
   const storeOptions = state.lists.map(({ id, name }) => [id, bindings[id] ? `${name} · Connected` : name]);
   const key = JSON.stringify(storeOptions);
   if (key !== haStoresRenderKey) {
@@ -897,27 +918,30 @@ function renderHomeAssistantSettings() {
     const current = store.value || selected;
     store.replaceChildren(...storeOptions.map(([id, name]) => new Option(name, id, false, id === current)));
   }
-  const linked = Boolean(bindings[store.value]);
+  const linked = Boolean(shared ? integration?.sharedEntity : bindings[store.value]);
   const count = Object.keys(bindings).length;
-  const error = integration?.errors?.[store.value];
+  const error = integration?.errors?.[shared ? selected : store.value];
   const setup = Boolean(integration?.available && state.webSetup);
   $('home-assistant-controls').hidden = !setup;
   $('home-assistant-token-field').hidden = Boolean(integration?.managed);
   $('remove-home-assistant').hidden = !linked;
-  $('home-assistant-status').textContent = count ? `${count} linked` : 'Off';
+  $('home-assistant-status').textContent = integration?.sharedEntity ? 'Shared checklist' : count ? `${count} linked` : 'Off';
   $('save-home-assistant').textContent = linked ? 'Save connection' : 'Connect list';
   $('home-assistant-hint').textContent = !integration?.available
     ? 'Set the Home Assistant URL on The Last Pickle server.'
     : !setup ? 'Set a household access key before connecting a list here.'
     : error ? `${error} Retrying automatically.`
+    : shared ? 'Google Keep Sync 1.3.0 or later with Auto Sort off. Use top-level checklist items as store headings.'
     : '';
 }
 
 function loadHomeAssistantStore() {
   const listId = $('home-assistant-store').value;
   const integration = state.homeAssistant;
-  $('home-assistant-entity').value = integration?.bindings?.[listId]
-    || (listId === 'groceries' ? integration?.suggestedEntity : '') || '';
+  const shared = $('home-assistant-mode').value === 'shared';
+  $('home-assistant-entity').value = shared
+    ? integration?.sharedEntity || integration?.entity || integration?.suggestedEntity || ''
+    : integration?.bindings?.[listId] || (listId === 'groceries' ? integration?.suggestedEntity : '') || '';
   $('home-assistant-message').textContent = '';
   renderHomeAssistantSettings();
 }
@@ -926,12 +950,13 @@ async function changeHomeAssistant(method) {
   const connect = $('save-home-assistant');
   const disconnect = $('remove-home-assistant');
   const store = $('home-assistant-store');
+  const mode = $('home-assistant-mode');
   if (connect.disabled || disconnect.disabled) return;
-  store.disabled = connect.disabled = disconnect.disabled = true;
+  mode.disabled = store.disabled = connect.disabled = disconnect.disabled = true;
   const message = $('home-assistant-message');
   message.textContent = method === 'DELETE' ? 'Disconnecting…' : 'Checking the to-do list…';
   try {
-    const body = { listId: store.value };
+    const body = { listId: store.value, shared: mode.value === 'shared' };
     if (method === 'PUT') {
       body.entity = $('home-assistant-entity').value.trim();
       body.token = $('home-assistant-token').value;
@@ -943,7 +968,7 @@ async function changeHomeAssistant(method) {
   } catch (error) {
     message.textContent = error.message;
   } finally {
-    store.disabled = connect.disabled = disconnect.disabled = false;
+    mode.disabled = store.disabled = connect.disabled = disconnect.disabled = false;
   }
 }
 
@@ -953,6 +978,7 @@ $('home-assistant-form').addEventListener('submit', event => {
 });
 $('remove-home-assistant').addEventListener('click', () => void changeHomeAssistant('DELETE'));
 $('home-assistant-store').addEventListener('change', loadHomeAssistantStore);
+$('home-assistant-mode').addEventListener('change', loadHomeAssistantStore);
 
 $('login-dialog').addEventListener('cancel', event => event.preventDefault());
 $('login-form').addEventListener('submit', async event => {

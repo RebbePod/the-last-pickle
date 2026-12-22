@@ -1,6 +1,6 @@
 name: The Last Pickle
 description: Scan groceries into your Home Assistant and Google Keep shopping lists.
-version: "0.1.3"
+version: "0.1.4"
 slug: last_pickle
 homeassistant: "2025.10.0"
 arch:
@@ -15,6 +15,8 @@ panel_title: The Last Pickle
 panel_icon: mdi:barcode-scan
 panel_admin: true
 homeassistant_api: true
+map:
+  - addon_config:rw
 options:
   todo_entity: ""
   local_photo_recognition: true
