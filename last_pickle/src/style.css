@@ -210,12 +210,11 @@ dialog > form > .primary-button { width: 100%; margin-top: 13px; }
 .station-status[data-state="online"] { display: none; }
 .station-status { width: max-content; margin-bottom: 10px; }
 #item-submit { position: relative; min-height: 52px; flex: 1; }
-#item-submit[data-counting]::before {
-  content: ""; position: absolute; inset: -4px; padding: 2px; border-radius: 12px; pointer-events: none;
-  background: conic-gradient(var(--accent) calc(var(--remaining, 1) * 1turn), var(--line) 0);
-  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
-  mask-composite: exclude;
-}
+#auto-add-ring { position: absolute; inset: -4px; width: calc(100% + 8px); height: calc(100% + 8px); pointer-events: none; overflow: visible; }
+#auto-add-ring[hidden] { display: none; }
+#auto-add-ring path { fill: none; stroke-width: 2; }
+#auto-add-ring .ring-track { stroke: var(--line); }
+#auto-add-ring .ring-progress { stroke: var(--accent); stroke-dasharray: 1; stroke-dashoffset: calc(1 - var(--remaining, 1)); stroke-linecap: round; }
 #auto-add-countdown { position: absolute; inset-inline-end: 9px; font-size: 11px; font-variant-numeric: tabular-nums; }
 #auto-add-status { min-height: 1.5em; }
 #item-form .dialog-actions .secondary-button { min-height: 52px; }

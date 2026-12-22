@@ -512,6 +512,20 @@ function selectList(id) {
   renderLists();
 }
 
+function layoutCountdownRing() {
+  const submit = $('item-submit');
+  const ring = $('auto-add-ring');
+  const w = submit.offsetWidth + 8;
+  const h = submit.offsetHeight + 8;
+  if (w <= 8 || h <= 8) return;
+  const p = 1;
+  const x0 = p, y0 = p, x1 = w - p, y1 = h - p;
+  const r = Math.min(11, (x1 - x0) / 2, (y1 - y0) / 2);
+  const d = `M ${w / 2} ${y0} H ${x1 - r} A ${r} ${r} 0 0 1 ${x1} ${y0 + r} V ${y1 - r} A ${r} ${r} 0 0 1 ${x1 - r} ${y1} H ${x0 + r} A ${r} ${r} 0 0 1 ${x0} ${y1 - r} V ${y0 + r} A ${r} ${r} 0 0 1 ${x0 + r} ${y0} Z`;
+  ring.setAttribute('viewBox', `0 0 ${w} ${h}`);
+  for (const path of ring.querySelectorAll('path')) path.setAttribute('d', d);
+}
+
 function positionEntryDialog() {
   const dialog = $('item-dialog');
   const viewport = window.visualViewport;
@@ -519,12 +533,14 @@ function positionEntryDialog() {
   const offset = Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop);
   dialog.style.setProperty('--keyboard-offset', `${offset}px`);
   dialog.style.setProperty('--entry-height', `${viewport.height}px`);
+  if (autoAddFrame !== undefined) layoutCountdownRing();
 }
 
 function cancelAutoAdd() {
   cancelAnimationFrame(autoAddFrame);
   autoAddFrame = undefined;
   $('auto-add-countdown').hidden = true;
+  $('auto-add-ring').hidden = true;
   $('item-submit').removeAttribute('aria-describedby');
   $('item-submit').removeAttribute('data-counting');
 }
@@ -542,7 +558,9 @@ function startAutoAdd() {
   const indicator = $('auto-add-countdown');
   const form = $('item-form');
   const submit = $('item-submit');
+  layoutCountdownRing();
   indicator.hidden = false;
+  $('auto-add-ring').hidden = false;
   submit.dataset.counting = '';
   submit.setAttribute('aria-describedby', 'auto-add-help');
   function tick(now) {

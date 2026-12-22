@@ -1,3 +1,7 @@
+# 0.1.17
+
+- Make the auto-add countdown ring move evenly around the Add item button using an SVG perimeter path.
+
 # 0.1.16
 
 - Tap an item's name to edit its name and quantity. Only the checkbox marks an item done.
