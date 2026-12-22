@@ -6,7 +6,7 @@ import { dirname, extname, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { recognizePhoto } from './vision.mjs';
 import { checkGeminiKey, geminiPhoto, normalizeGeminiKey } from './gemini.mjs';
-import { createHomeAssistant, isTodoEntity, sendToHomeAssistant, sendToSharedChecklist, sharedStoreItems, titleKey, undoWindow } from './home-assistant.mjs';
+import { createHomeAssistant, deleteSharedHeading, isTodoEntity, sendToHomeAssistant, sendToSharedChecklist, sharedStoreItems, titleKey, undoWindow } from './home-assistant.mjs';
 import { brandWords, defaultRoutes, storeWebsite } from './src/scan-rules.js';
 
 const root = dirname(fileURLToPath(import.meta.url));
@@ -125,6 +125,13 @@ delete state.haEntity;
 const bindingFor = (data, id) => data.sharedEntity || data.haBindings[id];
 const snapshotsFor = data => data.sharedEntity ? data.sharedSnapshots : data.haSnapshots;
 const sharedSync = 'shared-checklist';
+const deletingStore = (data, id) => data.haQueue.some(job => job.listId === id && job.type === 'delete-store');
+
+function archiveStore(data, list, hideHeading) {
+  data.lists = data.lists.filter(entry => entry.id !== list.id);
+  if (hideHeading && data.sharedEntity && list.keepHeading?.entity === data.sharedEntity) list.hiddenKeepHeading = true;
+  data.archivedLists.push(list);
+}
 
 function visibleItems(data) {
   const active = new Set(data.lists.map(list => list.id));
@@ -228,7 +235,11 @@ function replaceSnapshot(data, listId, remoteItems, addedUid, addedItem) {
 const statusError = (status, message) => Object.assign(new Error(message), { status });
 const cleanName = (value, limit) => typeof value === 'string' ? value.trim().replace(/\s+/gu, ' ').slice(0, limit) : '';
 const publicState = () => ({
-  revision: state.revision, lists: state.lists.map(({ id, name, website }) => ({ id, name, website })),
+  revision: state.revision, lists: state.lists.map(({ id, name, website, keepHeading }) => ({
+    id, name, website,
+    ...(state.sharedEntity && keepHeading?.entity === state.sharedEntity ? { canDeleteFromKeep: true } : {}),
+    ...(deletingStore(state, id) ? { deleting: true } : {}),
+  })),
   items: visibleItems(state), routes: state.routes || defaultRoutes, demo,
   archivedStores: state.archivedLists.map(list => list.name),
   gemini: environmentGeminiKey ? 'managed' : websiteGeminiKey ? 'connected' : 'off',
@@ -336,17 +347,42 @@ async function lookup(code) {
 
 const syncingLists = new Map();
 const nextPoll = new Map();
+const refreshAfterChange = new Set();
 const pollInterval = 6_000;
 let updatingHomeAssistant = false;
 let nextSharedDetection = 0;
 let nextKeepRefresh = 0;
+let manualListRefresh;
+
+function syncTargets() {
+  return state.sharedEntity ? [[sharedSync, state.sharedEntity]]
+    : Object.entries(state.haBindings).filter(([id]) => state.lists.some(list => list.id === id));
+}
+
+function startListSync(listId, entity, job, forceRefresh = false) {
+  if (forceRefresh) refreshAfterChange.delete(listId);
+  const task = syncHomeAssistantList(homeAssistant, listId, entity, job, forceRefresh)
+    .catch(() => {
+      const message = 'Could not save Home Assistant sync state.';
+      console.error(message);
+      return message;
+    })
+    .finally(() => {
+      nextPoll.set(listId, Date.now() + pollInterval);
+      syncingLists.delete(listId);
+    });
+  syncingLists.set(listId, task);
+  return task;
+}
 
 function syncHomeAssistant() {
-  if (!homeAssistant || updatingHomeAssistant) return;
-  const targets = state.sharedEntity ? [[sharedSync, state.sharedEntity]] : Object.entries(state.haBindings);
-  for (const [listId, entity] of targets) {
-    if (listId !== sharedSync && !state.lists.some(list => list.id === listId)) continue;
+  if (!homeAssistant || updatingHomeAssistant || manualListRefresh) return;
+  for (const [listId, entity] of syncTargets()) {
     if (syncingLists.has(listId)) continue;
+    if (refreshAfterChange.has(listId)) {
+      void startListSync(listId, entity, undefined, true);
+      continue;
+    }
     const earlierNames = new Set();
     const earlierItems = new Set();
     const job = state.haQueue.find(entry => {
@@ -359,22 +395,32 @@ function syncHomeAssistant() {
       return !blocked && entry.readyAt <= Date.now();
     });
     if (!job && (nextPoll.get(listId) || 0) > Date.now()) continue;
-    const task = syncHomeAssistantList(homeAssistant, listId, entity, job)
-      .catch(() => console.error('Could not save Home Assistant sync state.'))
-      .finally(() => {
-        nextPoll.set(listId, Date.now() + pollInterval);
-        syncingLists.delete(listId);
-      });
-    syncingLists.set(listId, task);
+    void startListSync(listId, entity, job);
   }
 }
 
-async function syncHomeAssistantList(client, listId, entity, job) {
+async function refreshLists(request, response) {
+  await readJson(request);
+  if (!manualListRefresh) {
+    manualListRefresh = (async () => {
+      await Promise.all(syncingLists.values());
+      if (updatingHomeAssistant) throw statusError(409, 'The Home Assistant connection is being updated. Try again shortly.');
+      if (!homeAssistant) return;
+      const results = await Promise.all(syncTargets().map(([id, entity]) => startListSync(id, entity, undefined, true)));
+      const error = results.find(Boolean);
+      if (error) throw statusError(502, error);
+    })().finally(() => { manualListRefresh = undefined; });
+  }
+  await manualListRefresh;
+  respond(response, 200, publicState());
+}
+
+async function syncHomeAssistantList(client, listId, entity, job, forceRefresh) {
   const shared = listId === sharedSync;
   const readSnapshot = () => shared ? client.sharedItems(entity) : client.items(entity);
   try {
-    if (shared && !job && keepSyncMinutes && Date.now() >= nextKeepRefresh) {
-      nextKeepRefresh = Date.now() + keepSyncMinutes * 60_000;
+    if (forceRefresh || (shared && !job && keepSyncMinutes && Date.now() >= nextKeepRefresh)) {
+      if (shared) nextKeepRefresh = Date.now() + keepSyncMinutes * 60_000;
       await client.refresh(entity);
     }
     if (!shared && !state.haLayout && Object.keys(state.haBindings).length === 1 && Date.now() >= nextSharedDetection) {
@@ -391,7 +437,9 @@ async function syncHomeAssistantList(client, listId, entity, job) {
     }
     let snapshot;
     let addedUid;
-    if (job?.type === 'add') {
+    if (job?.type === 'delete-store') {
+      snapshot = await deleteSharedHeading(client, entity, job.heading);
+    } else if (job?.type === 'add') {
       const recordBaseline = baseline => mutate(next => {
         const pending = next.haQueue.find(entry => entry.id === job.id);
         if (!pending) return { changed: false };
@@ -422,6 +470,9 @@ async function syncHomeAssistantList(client, listId, entity, job) {
       }
     }
     await mutate(next => {
+      if (job?.type === 'delete-store') {
+        archiveStore(next, next.lists.find(list => list.id === job.listId), false);
+      }
       const changed = replaceSnapshot(next, listId, snapshot, addedUid, job?.item);
       const hadError = Boolean(next.haErrors[listId]);
       delete next.haErrors[listId];
@@ -431,6 +482,7 @@ async function syncHomeAssistantList(client, listId, entity, job) {
       }
       return { changed: changed || hadError || Boolean(job) };
     });
+    if (job) refreshAfterChange.add(listId);
   } catch (error) {
     await mutate(next => {
       if (!job) {
@@ -445,6 +497,7 @@ async function syncHomeAssistantList(client, listId, entity, job) {
       pending.readyAt = Date.now() + Math.min(300_000, 30_000 * pending.attempts);
       return {};
     });
+    return error.message;
   }
 }
 
@@ -530,6 +583,7 @@ async function updateHomeAssistant(request, response) {
     nextSharedDetection = 0;
     nextKeepRefresh = 0;
     nextPoll.clear();
+    refreshAfterChange.clear();
     return respond(response, 200, publicState());
   } finally {
     updatingHomeAssistant = false;
@@ -618,13 +672,23 @@ const dataWrite = async (request, response, path) => {
     if (path === '/api/lists' && request.method === 'DELETE') {
       const list = next.lists.find(entry => entry.id === body.listId);
       if (!list) throw statusError(404, 'This store is no longer in the app.');
-      if (next.lists.length === 1) throw statusError(409, 'Keep at least one store in the app.');
       if (next.haQueue.some(job => job.listId === list.id)) {
         throw statusError(409, 'Wait for this store’s pending changes to sync before removing it.');
       }
-      next.lists = next.lists.filter(entry => entry.id !== list.id);
-      if (next.sharedEntity && list.keepHeading?.entity === next.sharedEntity) list.hiddenKeepHeading = true;
-      next.archivedLists.push(list);
+      if (next.lists.filter(entry => !deletingStore(next, entry.id)).length === 1) {
+        throw statusError(409, 'Keep at least one store in the app.');
+      }
+      if (body.deleteFromKeep === true) {
+        if (!next.sharedEntity || list.keepHeading?.entity !== next.sharedEntity) {
+          throw statusError(409, 'This store has no heading in the shared Keep checklist.');
+        }
+        next.haQueue.push({
+          id: randomUUID(), type: 'delete-store', listId: list.id, entity: next.sharedEntity,
+          heading: list.keepHeading.uid, name: list.name, readyAt: Date.now(),
+        });
+        return { queued: true };
+      }
+      archiveStore(next, list, true);
       return {};
     }
 
@@ -640,6 +704,7 @@ const dataWrite = async (request, response, path) => {
         }
       }
       if (!name || !list) throw statusError(400, 'Enter an item and select a shopping list.');
+      if (deletingStore(next, list.id)) throw statusError(409, 'This store is being deleted.');
       const code = typeof body.code === 'string' && validCode.test(body.code) ? body.code : null;
       const duplicate = visibleItems(next).find(item => item.listId === list.id && !item.checked
         && (item.name.toLowerCase() === name.toLowerCase() || (code && item.code === code)));
@@ -663,6 +728,7 @@ const dataWrite = async (request, response, path) => {
     if (match && (request.method === 'PATCH' || request.method === 'DELETE')) {
       const item = visibleItems(next).find(entry => entry.id === match[1]);
       if (!item) throw statusError(404, 'This item is no longer on the list.');
+      if (deletingStore(next, item.listId)) throw statusError(409, 'This store is being deleted.');
       if (request.method === 'PATCH' && typeof body.checked !== 'boolean') {
         throw statusError(400, 'Provide the purchased status.');
       }
@@ -697,7 +763,9 @@ const dataWrite = async (request, response, path) => {
 
     throw statusError(404, 'This endpoint was not found.');
   });
-  if (path === '/api/lists') nextPoll.clear();
+  if (path === '/api/lists') {
+    for (const [id] of syncTargets()) refreshAfterChange.add(id);
+  }
   respond(response, 200, { ...result, state: publicState() });
 };
 
@@ -737,6 +805,7 @@ const server = createServer(async (request, response) => {
       const token = /(?:^|;\s*)pantry_session=([a-f0-9]{64})(?:;|$)/.exec(request.headers.cookie || '')?.[1];
       if (accessKey && (!token || !matches(token, sessionToken))) throw statusError(401, 'Enter your household access key.');
       if (path === '/api/state' && request.method === 'GET') return respond(response, 200, publicState());
+      if (path === '/api/lists/refresh' && request.method === 'POST') return await refreshLists(request, response);
       if (path === '/api/gemini' && ['PUT', 'DELETE'].includes(request.method)) return await updateGemini(request, response);
       if (path === '/api/home-assistant' && ['PUT', 'DELETE'].includes(request.method)) return await updateHomeAssistant(request, response);
       if (path === '/api/recognize' && request.method === 'POST') {

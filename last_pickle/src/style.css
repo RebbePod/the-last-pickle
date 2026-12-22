@@ -218,6 +218,7 @@ dialog textarea { resize: vertical; font-size: 13px; }
 .primary-button:hover { background: var(--accent-deep); }
 .secondary-button { background: var(--wash); color: var(--accent-deep); }
 .secondary-button:hover { outline: 1px solid var(--accent); }
+.danger-button { min-height: 43px; padding: 8px 13px; border-radius: 8px; background: #a1272a; color: white; font-size: 13px; font-weight: 735; }
 .dialog-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
 #item-form .dialog-actions { justify-content: flex-end; }
 dialog > form > .primary-button { width: 100%; margin-top: 13px; }

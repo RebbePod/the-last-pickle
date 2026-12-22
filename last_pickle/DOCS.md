@@ -19,6 +19,10 @@ In a shared checklist, a top-level heading with indented items appears as a stor
 
 Change `keep_sync_interval_minutes` under **Settings → Apps → The Last Pickle → Configuration** to set how often the app requests updates for the shared checklist. The default is **1 minute**, and **0** uses the Google Keep Sync integration's own polling schedule. This setting governs incoming changes from Keep. New items still sync after the Undo window, and check-offs and removals are sent separately. Standalone installations can set `PANTRY_KEEP_SYNC_MINUTES`.
 
+Select **Refresh lists** beside the store picker to pull changes for all connected lists immediately. The app also refreshes after sending a change to Home Assistant. A manual refresh leaves new items in the Undo window queued until that window ends.
+
+When removing a store from a shared checklist, **Remove from app only** keeps the Keep heading and its items. **Delete from Keep** removes that heading and its indented items from Keep. The app keeps the other store sections and ungrouped items.
+
 The Gemini key is saved in the app's Home Assistant configuration folder. Keep that folder when reinstalling the same app, or restore it from a Home Assistant backup. Home Assistant supplies a fresh Supervisor credential when the app starts. Standalone installations can keep the Gemini key and Home Assistant token by reusing their existing data path or setting `PANTRY_SECRETS_FILE` to a persistent private path prefix.
 
 Barcode images and OCR stay in the browser. Local appearance recognition runs on Home Assistant. The model uses about 156 MB of app storage, persists across app restarts, and can be disabled with the `local_photo_recognition` app option. Previously unseen barcode numbers go to Open Food Facts. Google Gemini is optional.

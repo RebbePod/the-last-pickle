@@ -170,3 +170,30 @@ export async function sendToSharedChecklist(job, client, storeName, recordBaseli
   if (!children().includes(added.uid)) throw new Error('Home Assistant has not confirmed the item’s store yet. Check that Auto Sort is off.');
   return { snapshot, uid: added.uid };
 }
+
+export async function deleteSharedHeading(client, entity, heading) {
+  await client.refresh(entity);
+  let snapshot = await client.sharedItems(entity);
+  if (!snapshot.items.some(item => item.uid === heading)) return snapshot;
+  const isNested = () => Object.values(snapshot.children).some(uids => uids.includes(heading));
+  if (isNested()) throw new Error('The Keep heading was moved under a different section.');
+  const children = snapshot.children[heading] || [];
+  for (const uid of children) {
+    if ((snapshot.children[heading] || []).includes(uid)) {
+      await client.remove(entity, uid);
+      snapshot = await client.sharedItems(entity);
+    }
+  }
+  if (isNested()) throw new Error('The Keep heading was moved under a different section.');
+  if (snapshot.children[heading]?.length) {
+    throw new Error('Home Assistant has not confirmed removal of the store items yet.');
+  }
+  if (snapshot.items.some(item => item.uid === heading)) {
+    await client.remove(entity, heading);
+    snapshot = await client.sharedItems(entity);
+  }
+  if (snapshot.items.some(item => item.uid === heading)) {
+    throw new Error('Home Assistant has not confirmed removal of the store heading yet.');
+  }
+  return snapshot;
+}

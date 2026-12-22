@@ -5,7 +5,7 @@ import { drawFrame, drawPhoto, jpegFrame, readBarcode, readLabel, spokenName } f
 import { brandWords, combineScan, defaultRoutes, parseRoutes, storeWebsite } from './scan-rules.js';
 import { appUrl } from './paths.js';
 
-const icons = import.meta.glob('/node_modules/lucide-static/icons/{barcode,camera,check,chevron-down,external-link,flashlight,image,image-up,keyboard,list-checks,mic,plus,scan-line,scan-text,settings-2,shopping-basket,store,trash-2,video-off,x}.svg', {
+const icons = import.meta.glob('/node_modules/lucide-static/icons/{barcode,camera,check,chevron-down,external-link,flashlight,image,image-up,keyboard,list-checks,mic,plus,refresh-cw,scan-line,scan-text,settings-2,shopping-basket,store,trash-2,video-off,x}.svg', {
   eager: true, query: '?raw', import: 'default',
 });
 const icon = name => icons[`/node_modules/lucide-static/icons/${name}.svg`] || '';
@@ -215,7 +215,10 @@ async function refresh() {
 }
 
 function renderLists() {
-  const error = state.homeAssistant?.errors?.[selected];
+  const refreshButton = $('refresh-lists');
+  refreshButton.disabled = !selected || refreshButton.getAttribute('aria-busy') === 'true';
+  const activeList = state.lists.find(list => list.id === selected);
+  const error = state.homeAssistant?.errors?.[selected] || (activeList?.deleting ? 'Deleting store from Google Keep…' : '');
   const syncStatus = $('list-sync-error');
   syncStatus.hidden = !error;
   if (syncStatus.textContent !== (error || '')) syncStatus.textContent = error || '';
@@ -228,12 +231,13 @@ function renderLists() {
   listRenderKey = key;
   const lastFocus = document.activeElement?.dataset?.focusItem;
   destinations.replaceChildren(...state.lists.map(list => new Option(list.name, list.id, false, list.id === selected)));
-  const activeList = state.lists.find(list => list.id === selected);
   $('remove-list').hidden = !activeList || state.lists.length < 2;
+  $('remove-list').disabled = Boolean(activeList?.deleting);
   const website = storeWebsite(activeList?.website || state.routes.find(rule => brandWords(rule.store) === brandWords(activeList?.name))?.website);
   $('store-website').hidden = !website;
   if (website) $('store-website').href = website;
-  for (const control of [destinations, $('quick-name'), $('quick-add')]) control.disabled = !selected;
+  destinations.disabled = !selected;
+  for (const control of [$('quick-name'), $('quick-add')]) control.disabled = !selected || Boolean(activeList?.deleting);
   $('item-count').textContent = `${pending.length} ${pending.length === 1 ? 'item' : 'items'}`;
   $('items').replaceChildren(...pending.map(itemRow));
   if (pending.length === 0) {
@@ -760,13 +764,45 @@ $('new-list').addEventListener('click', () => {
   $('list-website').value = '';
   $('list-dialog').showModal();
 });
+$('refresh-lists').addEventListener('click', async event => {
+  const button = event.currentTarget;
+  if (button.disabled) return;
+  const status = $('list-refresh-status');
+  button.disabled = true;
+  button.setAttribute('aria-busy', 'true');
+  status.hidden = false;
+  status.textContent = 'Refreshing lists…';
+  try {
+    applyState(await request('/api/lists/refresh', { method: 'POST', body: {}, timeout: 55_000 }));
+    status.textContent = 'Lists refreshed.';
+  } catch (error) {
+    status.textContent = error.message;
+  } finally {
+    button.removeAttribute('aria-busy');
+    button.disabled = !selected;
+  }
+});
 $('remove-list').addEventListener('click', () => {
   const list = state.lists.find(entry => entry.id === selected);
-  if (!list || !window.confirm(`Remove ${list.name} from The Last Pickle? Its items are kept. Add the same store name to bring it back.`)) return;
-  void submitWith($('remove-list'), async () => {
-    const data = await request('/api/lists', { method: 'DELETE', body: { listId: list.id } });
+  if (!list || list.deleting) return;
+  $('remove-store-form').dataset.listId = list.id;
+  $('remove-store-title').textContent = `Remove ${list.name}?`;
+  $('remove-store-description').textContent = list.canDeleteFromKeep
+    ? 'Removing from the app keeps the section in Google Keep. Deleting from Keep permanently removes the heading and its indented items.'
+    : 'This removes the store from the app. Add the same store name to bring it back.';
+  $('delete-store-from-keep').hidden = !list.canDeleteFromKeep;
+  $('remove-store-dialog').showModal();
+});
+$('remove-store-form').addEventListener('submit', event => {
+  event.preventDefault();
+  const list = state.lists.find(entry => entry.id === event.currentTarget.dataset.listId);
+  if (!list || !event.submitter) return;
+  const deleteFromKeep = event.submitter.value === 'keep';
+  void submitWith(event.submitter, async () => {
+    const data = await request('/api/lists', { method: 'DELETE', body: { listId: list.id, deleteFromKeep } });
     applyState(data.state);
-    showToast(`Removed ${list.name} from The Last Pickle.`);
+    $('remove-store-dialog').close();
+    showToast(data.queued ? `Deleting ${list.name} from Google Keep…` : `Removed ${list.name} from The Last Pickle.`);
   });
 });
 $('type-item').addEventListener('click', () => openItem());

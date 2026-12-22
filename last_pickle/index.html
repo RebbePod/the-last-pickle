@@ -74,9 +74,11 @@
             <select id="destination" aria-label="Shopping list destination" disabled></select>
             <span class="select-chevron" data-icon="chevron-down"></span>
           </div>
+          <button type="button" id="refresh-lists" class="icon-button" aria-label="Refresh lists" title="Refresh lists" data-icon="refresh-cw" disabled></button>
           <a id="store-website" class="icon-button" aria-label="Open store website" title="Open store website" target="_blank" rel="noopener noreferrer" data-icon="external-link" hidden></a>
         </div>
         <div class="list-content">
+          <p class="field-hint" id="list-refresh-status" role="status" hidden></p>
           <p class="field-hint" id="list-sync-error" role="status" hidden></p>
           <div class="items-header"><h3>To buy</h3><span id="item-count">0 items</span></div>
           <div class="items" id="items"></div>
@@ -127,6 +129,17 @@
       <label class="field-label" for="list-website">Store website <span class="optional">optional</span></label>
       <input type="url" id="list-website" placeholder="https://" maxlength="500">
       <button class="primary-button" type="submit" id="list-submit">Create list</button>
+    </form>
+  </dialog>
+
+  <dialog id="remove-store-dialog" aria-labelledby="remove-store-title">
+    <form id="remove-store-form">
+      <div class="dialog-heading"><h2 id="remove-store-title">Remove store</h2><button type="button" data-close aria-label="Cancel" data-icon="x"></button></div>
+      <p id="remove-store-description"></p>
+      <div class="dialog-actions">
+        <button class="secondary-button" type="submit" name="destination" value="app">Remove from app only</button>
+        <button class="danger-button" type="submit" name="destination" value="keep" id="delete-store-from-keep">Delete from Keep</button>
+      </div>
     </form>
   </dialog>
 

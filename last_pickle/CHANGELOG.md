@@ -1,3 +1,9 @@
+# 0.1.7
+
+- Add a **Refresh lists** button to pull the latest connected lists on demand.
+- Refresh after synced changes while preserving the Undo window for new items.
+- Choose whether to remove a store from the app only or also delete its heading and items from the shared Keep checklist.
+
 # 0.1.6
 
 - Restore store sections found in Keep that older versions hid in the app.
