@@ -6,7 +6,7 @@ The Last Pickle is a phone-first restock station for one household. Open it on a
 - Review uncertain scans, edit the name or destination, and add or reject the suggestion. **Undo** is available after adding. A short chime is on by default. Voice entry and spoken confirmations are separate opt-ins.
 - Slide the store names at the top or swipe across the camera to switch the scan destination. Recognized retailers show their site icon.
 - Tap **Photo** to identify the current camera frame by its label and appearance, or tap **Barcode** for a barcode lookup. Use **+** beside the store names to add a store. Named scans use a five-second auto-add delay by default, which you can change in Settings.
-- After two minutes without interaction or a scan, the camera sleeps and lets your phone screen turn off. Tap **Wake camera** to resume scanning.
+- After two minutes without interaction or a scan, the camera sleeps and lets your phone screen turn off. With **Start camera on Scan** enabled, it resumes when you return to the Scan screen after waking the phone. You can also tap the preview or **Wake camera**.
 - Open **Settings → Stores** to create, rename, or remove a store. Choose the destination when you review an item.
 
 ## Install from the Home Assistant App Store
@@ -15,6 +15,8 @@ The Last Pickle is a phone-first restock station for one household. Open it on a
 2. Find **The Last Pickle**, select **Install**, and start it. The local photo model downloads in the background after startup. Barcode and label scanning are available while it downloads.
 3. To share one checklist across stores, install [Google Keep Sync](https://github.com/watkins-matt/home-assistant-google-keep-sync) 1.3.0 or later through HACS, select the checklist, and turn off Auto Sort. In The Last Pickle, open **Settings → Google Keep**, choose **One checklist with store headings**, enter the checklist's `todo.*` entity ID, and select **Connect list**. Home Assistant supplies the app's internal credential.
 4. Open Home Assistant over HTTPS on your phone and grant camera access. The app is available through Home Assistant's sidebar.
+
+For a dedicated scanner phone, leave the Home Assistant sidebar panel open. A home-screen shortcut should point to that panel so Home Assistant can renew its Ingress session when the phone wakes.
 
 [App requirements and local installation](last_pickle/DOCS.md)
 

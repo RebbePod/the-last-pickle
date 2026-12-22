@@ -17,8 +17,8 @@ const demo = process.argv.includes('--demo');
 const dataFile = resolve(process.env.PANTRY_DATA_FILE || resolve(root, 'data', demo ? 'preview.json' : 'household.json'));
 const host = process.env.HOST || (demo ? '0.0.0.0' : '127.0.0.1');
 const port = Number(process.env.PORT || 3000);
-const accessKey = process.env.PANTRY_ACCESS_KEY || '';
 const ingressOnly = process.env.PANTRY_HA_INGRESS === '1';
+const accessKey = ingressOnly ? '' : process.env.PANTRY_ACCESS_KEY || '';
 const webSetupAllowed = Boolean(demo || accessKey || ingressOnly);
 const haAddress = process.env.PANTRY_HA_URL || '';
 const suggestedHaEntity = process.env.PANTRY_HA_ENTITY || '';
@@ -618,7 +618,9 @@ const server = createServer(async (request, response) => {
       }
 
       const token = /(?:^|;\s*)pantry_session=([a-f0-9]{64})(?:;|$)/.exec(request.headers.cookie || '')?.[1];
-      if (accessKey && (!token || !matches(token, sessionToken))) throw statusError(401, 'Enter your household access key.');
+      if (accessKey && (!token || !matches(token, sessionToken))) {
+        return respond(response, 401, { error: 'Enter your household access key.', code: 'household_key_required' });
+      }
       if (path === '/api/state' && request.method === 'GET') return respond(response, 200, publicState());
       if (path === '/api/lists/refresh' && request.method === 'POST') return await refreshLists(request, response);
       if (path === '/api/gemini' && ['PUT', 'DELETE'].includes(request.method)) return await updateGemini(request, response);

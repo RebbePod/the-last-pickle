@@ -1,3 +1,9 @@
+# 0.1.21
+
+- Use Home Assistant sign-in for the add-on and retry automatically while its Ingress session renews.
+- Resume the camera when the phone returns to Scan with **Start camera on Scan** enabled.
+- Let a tap on the preview wake the idle camera.
+
 # 0.1.20
 
 - Add stores directly with the **+** beside the scan destination. Hide the swipe tip after a few seconds.

@@ -38,6 +38,11 @@ const sources = {
 
 const query = new URLSearchParams(location.search);
 const embedded = query.get('embed') === '1';
+const homeAssistantIngress = /^\/api\/hassio_ingress\/[^/]+\//.test(new URL(document.baseURI).pathname);
+const referringPage = URL.parse(document.referrer);
+const homeAssistantPanel = homeAssistantIngress && referringPage?.origin === location.origin
+  && /^\/(?:[a-z0-9]+_)?last_pickle\/?$/.test(referringPage.pathname)
+  ? referringPage.origin + referringPage.pathname : '';
 
 function readSettings() {
   const defaults = { ding: true, speak: false, voice: false, awake: true, flashlight: false, autoCamera: true, theme: 'system', barcodeOnly: false, autoAddSeconds: 5 };
@@ -419,7 +424,42 @@ function setConnection(value) {
   if (connection === value) return;
   connection = value;
   $('station-status').dataset.state = value;
-  $('connection-text').textContent = { connecting: 'Connecting', online: 'Station ready', offline: 'Connection lost', locked: 'Locked' }[value];
+  $('connection-text').textContent = {
+    connecting: 'Connecting', online: 'Station ready', offline: 'Connection lost', locked: 'Locked',
+    'ingress-expired': ingressReconnect ? 'Reconnecting to Home Assistant…' : 'Reopen The Last Pickle from the Home Assistant sidebar.',
+  }[value];
+}
+
+let ingressReconnect;
+
+function handleApiUnauthorized(response, payload) {
+  if (response.status !== 401) return;
+  if (homeAssistantIngress) {
+    if (connection !== 'ingress-expired') {
+      if (stream || starting) autoCameraAttempted = false;
+      stopCamera();
+      stopVoice();
+      retryIngress();
+    }
+    setConnection('ingress-expired');
+  } else if (payload.code === 'household_key_required' || payload.error === 'Enter your household access key.') {
+    openLogin();
+  }
+}
+
+function retryIngress() {
+  if (ingressReconnect || document.hidden) return;
+  ingressReconnect = (async () => {
+    // The Home Assistant panel renews its session separately when the phone wakes.
+    for (const delay of [400, 800, 1600, 2400]) {
+      await new Promise(resolve => setTimeout(resolve, delay));
+      if (document.hidden || connection !== 'ingress-expired') return;
+      await refresh();
+    }
+  })().finally(() => {
+    ingressReconnect = undefined;
+    if (connection === 'ingress-expired') setConnection(connection);
+  });
 }
 
 async function request(path, { method = 'GET', body, timeout = 9000, signal } = {}) {
@@ -433,12 +473,12 @@ async function request(path, { method = 'GET', body, timeout = 9000, signal } = 
   try {
     response = await fetch(appUrl(path), options);
   } catch (cause) {
-    if (!path.startsWith('/api/products/')) setConnection('offline');
+    if (!path.startsWith('/api/products/') && connection !== 'ingress-expired') setConnection('offline');
     throw new Error('Could not connect. Check your connection and try again.', { cause });
   }
   const payload = await response.json().catch(() => ({}));
   if (!response.ok) {
-    if (response.status === 401 && path !== '/api/session') openLogin();
+    if (path !== '/api/session') handleApiUnauthorized(response, payload);
     throw Object.assign(new Error(payload.error || `The request failed (HTTP ${response.status}). Try again.`), { status: response.status });
   }
   if (!path.startsWith('/api/products/')) setConnection('online');
@@ -479,7 +519,7 @@ async function refresh() {
   try {
     applyState(await request('/api/state'));
   } catch {
-    if (connection !== 'locked') setConnection('offline');
+    if (connection !== 'locked' && connection !== 'ingress-expired') setConnection('offline');
   }
 }
 
@@ -658,6 +698,10 @@ scanSwipeArea.addEventListener('pointerup', event => {
   const x = event.clientX - scanSwipe.x;
   const y = event.clientY - scanSwipe.y;
   scanSwipe = undefined;
+  if (cameraSleeping && connection === 'online' && Math.hypot(x, y) < 12) {
+    void startCamera();
+    return;
+  }
   if (Math.abs(x) < 48 || Math.abs(x) <= Math.abs(y) * 1.4) return;
   const strip = $('scan-stores');
   const current = strip.querySelector('[aria-pressed="true"]');
@@ -1078,7 +1122,7 @@ async function imageEvidence(jpeg, signal, useGemini = false) {
     signal: AbortSignal.any([signal, AbortSignal.timeout(30000)]),
   });
   const result = await response.json().catch(() => ({}));
-  if (response.status === 401) openLogin();
+  handleApiUnauthorized(response, result);
   if (!response.ok) throw new Error(result.error || 'Image recognition is unavailable.');
   return result;
 }
@@ -1619,24 +1663,48 @@ window.addEventListener('pagehide', () => {
   stopCamera();
   stopVoice();
 });
-window.addEventListener('pageshow', maybeStartCamera);
-document.addEventListener('visibilitychange', () => {
-  if (document.hidden) cancelAutoAdd();
-  if (document.hidden && (stream || starting)) {
-    stopCamera();
+function resumeStation() {
+  if (document.hidden || connection === 'locked') return;
+  if (settings.autoCamera && cameraSleeping && document.body.dataset.page === 'station') {
+    cameraSleeping = false;
     autoCameraAttempted = false;
+    updateScanner();
+    hint();
   }
-  void keepAwake();
-  if (!document.hidden && connection !== 'locked') void refresh();
+  if (connection === 'ingress-expired') {
+    retryIngress();
+    setConnection(connection);
+  } else {
+    void refresh();
+  }
+}
+
+window.addEventListener('pageshow', event => {
+  if (event.persisted) resumeStation();
+});
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    cancelAutoAdd();
+    if (stream || starting) {
+      stopCamera();
+      autoCameraAttempted = false;
+    }
+  } else {
+    resumeStation();
+  }
 });
 setInterval(() => {
-  if (!document.hidden && connection !== 'locked') void refresh();
+  if (!document.hidden && connection !== 'locked' && !ingressReconnect) void refresh();
 }, 6500);
 if (embedded) {
   document.body.dataset.embedded = 'true';
 }
-if (embedded || (window.self !== window.top && document.querySelector('base'))) {
-  document.querySelector('.embedded-open').hidden = false;
+const stationLink = document.querySelector('.embedded-open');
+if (homeAssistantPanel) {
+  stationLink.href = homeAssistantPanel;
+  stationLink.hidden = false;
+} else if (embedded && !homeAssistantIngress) {
+  stationLink.hidden = false;
 }
 window.addEventListener('pointerdown', prepareChime, { passive: true });
 window.addEventListener('keydown', prepareChime);

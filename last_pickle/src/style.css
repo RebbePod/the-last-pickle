@@ -261,6 +261,8 @@ dialog > form > .primary-button { width: 100%; margin-top: 13px; }
 .settings-dialog .dialog-heading { position: sticky; top: 0; z-index: 1; background: var(--paper); padding-block: 8px; }
 .station-status[data-state="online"] { display: none; }
 .station-status { width: max-content; margin-bottom: 10px; }
+.station-status[data-state="ingress-expired"] { max-width: calc(100% - 24px); white-space: normal; }
+.station-status[data-state="ingress-expired"] .status-dot { background: #c87d28; flex-shrink: 0; }
 #item-submit { position: relative; min-height: 52px; flex: 1; }
 #item-submit[data-counting]:focus-visible { outline-color: var(--button-ink); outline-offset: -3px; }
 #auto-add-ring { position: absolute; inset: -4px; width: calc(100% + 8px); height: calc(100% + 8px); pointer-events: none; overflow: visible; }

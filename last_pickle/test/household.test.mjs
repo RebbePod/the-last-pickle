@@ -55,7 +55,9 @@ test('shared lists deduplicate simultaneous scans and remember barcode names aft
   let household;
   try {
     household = await startHousehold(file);
-    assert.equal((await fetch(`${household.base}/api/state`)).status, 401);
+    const locked = await fetch(`${household.base}/api/state`);
+    assert.equal(locked.status, 401);
+    assert.equal((await locked.json()).code, 'household_key_required');
     const pantryPhone = await household.signIn();
     const shoppingPhone = await household.signIn();
     const body = { name: 'Oat milk', source: 'barcode', listId: 'groceries', code: '012345678905' };
