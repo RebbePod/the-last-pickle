@@ -70,7 +70,10 @@ export function createHomeAssistant({ address, token, send = fetch }) {
         }
       }
       const items = await this.items(entity);
-      const { attributes } = await (await request(`api/states/${entity}`)).json();
+      const { attributes, state } = await (await request(`api/states/${entity}`)).json();
+      if (state === 'unavailable' || state === 'unknown') {
+        throw new Error('The shared Google Keep checklist is unavailable in Home Assistant.');
+      }
       const children = attributes?.item_children;
       if (!children || typeof children !== 'object' || Array.isArray(children)) {
         throw new Error('Choose a checklist synced by Google Keep Sync 1.3.0 or later.');
@@ -125,12 +128,13 @@ export function sharedStoreItems({ items, children }, lists) {
   return byStore;
 }
 
-export async function sendToSharedChecklist(job, client, storeName, recordBaseline, stillQueued) {
+export async function sendToSharedChecklist(job, client, storeName, recordBaseline, stillQueued, knownHeading) {
   const { entity, name } = job;
   let snapshot = await client.sharedItems(entity);
   if (!snapshot.canIndent) throw new Error('Turn off Auto Sort in Google Keep Sync to add items under store headings.');
   function heading() {
     const nested = new Set(Object.values(snapshot.children).flat());
+    if (knownHeading && !nested.has(knownHeading) && snapshot.items.some(item => item.uid === knownHeading)) return knownHeading;
     const matches = sameTitle(snapshot.items, storeName).filter(item => !nested.has(item.uid)
       && (!job.baseline || titleKey(name) !== titleKey(storeName) || job.baseline.includes(item.uid)));
     if (matches.length > 1) throw new Error('The Keep checklist has duplicate store headings. Give each heading a unique name.');
@@ -138,6 +142,7 @@ export async function sendToSharedChecklist(job, client, storeName, recordBaseli
   }
   let parent = heading();
   if (!parent) {
+    if (knownHeading) return { snapshot };
     if (!stillQueued()) return;
     await client.append(entity, storeName);
     snapshot = await client.sharedItems(entity);

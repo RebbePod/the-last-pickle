@@ -1,3 +1,8 @@
+# 0.1.11
+
+- Remove a synced store from the app picker when its heading is removed from Google Keep.
+- Preserve unsent items locally without recreating a deleted heading in Keep.
+
 # 0.1.10
 
 - Show every store section in the connected Keep checklist, including sections hidden by older versions.

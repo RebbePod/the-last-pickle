@@ -134,8 +134,8 @@ function archiveStore(data, list) {
 
 function visibleItems(data) {
   const active = new Set(data.lists.map(list => list.id));
-  const items = new Map(data.items.filter(item => data.sharedEntity
-    ? !data.haBindings[item.listId] : !bindingFor(data, item.listId)).map(item => [item.id, item]));
+  const items = new Map(data.items.filter(item => item.localOnly || (data.sharedEntity
+    ? !data.haBindings[item.listId] : !bindingFor(data, item.listId))).map(item => [item.id, item]));
   for (const [listId, snapshot] of Object.entries(snapshotsFor(data))) {
     if (!active.has(listId)) continue;
     for (const { uid, ...item } of snapshot) items.set(item.id, item);
@@ -159,7 +159,7 @@ function formatSnapshot(remoteItems, previous, listId, identity, addedUid, added
   });
 }
 
-function discoverSharedStores(data, { items, children }) {
+function reconcileSharedStores(data, { items, children }) {
   let changed = false;
   const names = new Set();
   const nested = new Set(Object.values(children).flat());
@@ -187,6 +187,25 @@ function discoverSharedStores(data, { items, children }) {
     data.lists.push(list);
     changed = true;
   }
+  const topLevelIds = new Set(items.filter(item => !nested.has(item.uid)).map(item => item.uid));
+  for (const list of data.lists) {
+    if (list.keepHeading?.entity !== data.sharedEntity || topLevelIds.has(list.keepHeading.uid)) continue;
+    const pending = data.haQueue.filter(job => job.listId === list.id);
+    for (const job of pending) {
+      if (job.type !== 'add' || pending.some(edit => edit.type === 'remove' && edit.itemId === job.id)) continue;
+      const check = pending.findLast(edit => edit.type === 'check' && edit.itemId === job.id);
+      data.items.push({ ...job.item, checked: check?.checked ?? job.item.checked, localOnly: true });
+    }
+    data.haQueue = data.haQueue.filter(job => job.listId !== list.id);
+    archiveStore(data, list);
+    changed = true;
+  }
+  if (!data.lists.length) {
+    const defaultStore = data.archivedLists.find(list => list.id === 'groceries');
+    const id = defaultStore ? randomUUID() : 'groceries';
+    data.lists.push({ id, name: 'Groceries' });
+    changed = true;
+  }
   return changed;
 }
 
@@ -208,7 +227,7 @@ function connectSharedChecklist(data, entity, snapshot) {
 
 function replaceSnapshot(data, listId, remoteItems, addedUid, addedItem) {
   if (listId === sharedSync) {
-    const discovered = discoverSharedStores(data, remoteItems);
+    const storesChanged = reconcileSharedStores(data, remoteItems);
     const previous = new Map(Object.values(data.sharedSnapshots).flat().map(item => [item.uid, item]));
     const groups = sharedStoreItems(remoteItems, data.lists);
     const snapshots = Object.fromEntries(Object.entries(groups).map(([id, items]) =>
@@ -216,7 +235,7 @@ function replaceSnapshot(data, listId, remoteItems, addedUid, addedItem) {
     for (const { id } of data.archivedLists) {
       if (data.sharedSnapshots[id]) snapshots[id] = data.sharedSnapshots[id];
     }
-    if (JSON.stringify(data.sharedSnapshots) === JSON.stringify(snapshots)) return discovered;
+    if (JSON.stringify(data.sharedSnapshots) === JSON.stringify(snapshots)) return storesChanged;
     data.sharedSnapshots = snapshots;
     return true;
   }
@@ -465,8 +484,11 @@ async function syncHomeAssistantList(client, listId, entity, job, forceRefresh) 
         return {};
       }).then(result => result.changed !== false);
       const stillQueued = () => state.haQueue.some(entry => entry.id === job.id);
-      const sent = shared
-        ? await sendToSharedChecklist(job, client, state.lists.find(list => list.id === job.listId).name, recordBaseline, stillQueued)
+      const store = shared && state.lists.find(list => list.id === job.listId);
+      if (shared && !store) return;
+      const sent = store
+        ? await sendToSharedChecklist(job, client, store.name, recordBaseline, stillQueued,
+          store.keepHeading?.entity === entity ? store.keepHeading.uid : undefined)
         : await sendToHomeAssistant(job, client, recordBaseline, stillQueued);
       if (!sent) return;
       ({ snapshot, uid: addedUid } = sent);
@@ -685,6 +707,10 @@ const dataWrite = async (request, response, path) => {
       const archived = next.archivedLists.find(list => list.name.toLowerCase() === name.toLowerCase());
       const list = { ...archived, id: archived?.id || randomUUID(), name, ...(website ? { website } : {}) };
       delete list.hiddenKeepHeading;
+      if (archived) {
+        delete list.keepHeading;
+        delete next.sharedSnapshots[list.id];
+      }
       next.archivedLists = next.archivedLists.filter(entry => entry.id !== list.id);
       next.lists.push(list);
       return { list, restored: Boolean(archived) };

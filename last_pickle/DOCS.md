@@ -23,6 +23,8 @@ Opening the app refreshes every connected checklist and discovers store sections
 
 For a synced store, the trash button offers **Delete from Keep**. Confirming this removes its heading and indented items from the shared checklist. The app keeps the other sections and ungrouped items. A store without a synced heading can be removed locally and brought back by adding its name again.
 
+Removing a heading in Keep removes that store from the picker on the next refresh. If it had unsent items, add the store again by name to recover those items locally.
+
 The Gemini key is saved in the app's Home Assistant configuration folder. Keep that folder when reinstalling the same app, or restore it from a Home Assistant backup. Home Assistant supplies a fresh Supervisor credential when the app starts. Standalone installations can keep the Gemini key and Home Assistant token by reusing their existing data path or setting `PANTRY_SECRETS_FILE` to a persistent private path prefix.
 
 Barcode images and OCR stay in the browser. Local appearance recognition runs on Home Assistant. The model uses about 156 MB of app storage, persists across app restarts, and can be disabled with the `local_photo_recognition` app option. Previously unseen barcode numbers go to Open Food Facts. Google Gemini is optional.
