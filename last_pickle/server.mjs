@@ -1,13 +1,16 @@
 import { createServer } from 'node:http';
 import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { readFile, rm, stat } from 'node:fs/promises';
 import { dirname, extname, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { recognizePhoto } from './vision.mjs';
-import { checkGeminiKey, geminiPhoto, normalizeGeminiKey } from './gemini.mjs';
-import { createHomeAssistant, deleteSharedHeading, isTodoEntity, sendToHomeAssistant, sendToSharedChecklist, sharedStoreItems, titleKey, undoWindow } from './home-assistant.mjs';
+import { checkGeminiKey, normalizeGeminiKey } from './gemini.mjs';
+import { createHomeAssistant, deleteSharedHeading, isTodoEntity, sendToHomeAssistant, sendToSharedChecklist, sharedStoreItems, undoWindow } from './home-assistant.mjs';
 import { brandWords, defaultRoutes, storeWebsite } from './src/scan-rules.js';
+import { archiveStore, bindingFor, connectSharedChecklist, deletingStore, initializeShoppingState, replaceSnapshot, sharedSync, snapshotsFor, visibleItems } from './server/shopping-state.mjs';
+import { createStore, migrateSecrets, writeSecret } from './server/storage.mjs';
+import { readJson, readPhoto, respond, statusError } from './server/http.mjs';
+import { createPhotoRecognizer } from './server/photo-recognition.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
 const publicPath = resolve(root, 'dist');
@@ -29,34 +32,7 @@ const secretsFile = process.env.PANTRY_SECRETS_FILE || dataFile;
 const haFile = `${secretsFile}.home-assistant`;
 const geminiFile = `${secretsFile}.gemini`;
 
-async function writeSecret(file, content) {
-  await mkdir(dirname(file), { recursive: true, mode: 0o700 });
-  const temporary = `${file}.${randomUUID()}.next`;
-  try {
-    await writeFile(temporary, content, { mode: 0o600, flag: 'wx' });
-    await rename(temporary, file);
-  } finally {
-    await rm(temporary, { force: true });
-  }
-}
-
-if (secretsFile !== dataFile) {
-  for (const suffix of ['home-assistant', 'gemini']) {
-    const legacy = `${dataFile}.${suffix}`;
-    const target = `${secretsFile}.${suffix}`;
-    const saved = await readFile(legacy).catch(error => {
-      if (error.code !== 'ENOENT') throw error;
-    });
-    if (!saved) continue;
-    try {
-      await stat(target);
-    } catch (error) {
-      if (error.code !== 'ENOENT') throw error;
-      await writeSecret(target, saved);
-    }
-    await rm(legacy);
-  }
-}
+await migrateSecrets(dataFile, secretsFile);
 let storedHaToken = '';
 if (haAddress && !environmentHaToken) {
   try {
@@ -76,6 +52,12 @@ let websiteGeminiKey = environmentGeminiKey ? '' : await readFile(geminiFile, 'u
   if (error.code !== 'ENOENT') throw error;
   return '';
 });
+const savedState = await readFile(dataFile, 'utf8').then(JSON.parse).catch(error => {
+  if (error.code !== 'ENOENT') throw error;
+});
+const store = createStore(dataFile, initializeShoppingState(savedState, demo));
+const { mutate } = store;
+
 const validCode = /^\d{8,14}$/;
 const validSources = new Set(['barcode', 'label', 'photo', 'voice', 'manual']);
 if (accessKey && Buffer.byteLength(accessKey) < 16) throw new Error('PANTRY_ACCESS_KEY needs at least 16 bytes.');
@@ -85,177 +67,15 @@ const matches = (first, second) => timingSafeEqual(
   createHash('sha256').update(first).digest(),
   createHash('sha256').update(second).digest(),
 );
-const initialState = {
-  revision: 0,
-  lists: [{ id: 'groceries', name: 'Groceries' }, { id: 'costco', name: 'Costco' }],
-  items: demo ? [
-    { name: 'Rolled oats', source: 'barcode' },
-    { name: 'Oat milk', source: 'voice' },
-    { name: 'Crushed tomatoes', source: 'label' },
-    { name: 'Olive oil', source: 'manual' },
-  ].map((item, index) => ({ ...item, id: `sample-${index}`, listId: 'groceries', checked: false })) : [],
-  catalog: {},
-};
-let state;
-try {
-  state = JSON.parse(await readFile(dataFile, 'utf8'));
-} catch (error) {
-  if (error.code !== 'ENOENT') throw error;
-  state = initialState;
-}
-
-state.haBindings ??= {};
-state.haSnapshots ??= {};
-state.haErrors ??= {};
-state.haQueue ??= [];
-state.archivedLists ??= [];
-state.sharedSnapshots ??= {};
-if (isTodoEntity(state.haEntity) && state.lists.some(list => list.id === 'groceries')) {
-  state.haBindings.groceries = state.haEntity;
-  state.haQueue = state.haQueue.flatMap(job => {
-    const item = state.items.find(entry => entry.id === job.id);
-    if (!item || job.entity !== state.haEntity) return [];
-    return [{ ...job, type: 'add', listId: 'groceries', item: { ...item, listId: 'groceries' } }];
-  });
-  const migrated = new Set(state.haQueue.map(job => job.id));
-  state.items = state.items.filter(item => !migrated.has(item.id));
-}
-delete state.haEntity;
-
-const bindingFor = (data, id) => data.sharedEntity || data.haBindings[id];
-const snapshotsFor = data => data.sharedEntity ? data.sharedSnapshots : data.haSnapshots;
-const sharedSync = 'shared-checklist';
-const deletingStore = (data, id) => data.haQueue.some(job => job.listId === id && job.type === 'delete-store');
-
-function archiveStore(data, list) {
-  data.lists = data.lists.filter(entry => entry.id !== list.id);
-  data.archivedLists.push(list);
-}
-
-function visibleItems(data) {
-  const active = new Set(data.lists.map(list => list.id));
-  const items = new Map(data.items.filter(item => item.localOnly || (data.sharedEntity
-    ? !data.haBindings[item.listId] : !bindingFor(data, item.listId))).map(item => [item.id, item]));
-  for (const [listId, snapshot] of Object.entries(snapshotsFor(data))) {
-    if (!active.has(listId)) continue;
-    for (const { uid, ...item } of snapshot) items.set(item.id, item);
-  }
-  for (const job of data.haQueue) {
-    if (job.type === 'add') items.set(job.item.id, job.item);
-    else if (job.type === 'remove') items.delete(job.itemId);
-    else if (items.has(job.itemId)) items.set(job.itemId, { ...items.get(job.itemId), checked: job.checked });
-  }
-  return [...items.values()].filter(item => active.has(item.listId));
-}
-
-function formatSnapshot(remoteItems, previous, listId, identity, addedUid, addedItem) {
-  return remoteItems.filter(item => typeof item?.uid === 'string' && item.uid && typeof item.summary === 'string').map(remote => {
-    const existing = remote.uid === addedUid ? addedItem : previous.get(remote.uid);
-    return {
-      id: existing?.id || createHash('sha256').update(JSON.stringify([...identity, remote.uid])).digest('hex'),
-      listId, uid: remote.uid, name: remote.summary, checked: remote.status === 'completed',
-      source: existing?.source || 'home-assistant', ...(existing?.code ? { code: existing.code } : {}),
-    };
-  });
-}
-
-function reconcileSharedStores(data, { items, children }) {
-  let changed = false;
-  const names = new Set();
-  const nested = new Set(Object.values(children).flat());
-  for (const { uid, summary } of items) {
-    const name = typeof summary === 'string' ? summary.trim().replace(/\s+/gu, ' ') : '';
-    const key = titleKey(name);
-    const sameHeading = list => list.keepHeading?.entity === data.sharedEntity && list.keepHeading.uid === uid;
-    const sameName = list => titleKey(list.name) === key;
-    if (!key || names.has(key) || nested.has(uid)) continue;
-    const active = data.lists.find(sameName) || data.lists.find(sameHeading);
-    const known = active || data.archivedLists.find(sameHeading);
-    if (!Object.hasOwn(children, uid) && !known) continue;
-    names.add(key);
-    if (active) {
-      if (sameHeading(active) && sameName(active)) continue;
-      active.keepHeading = { entity: data.sharedEntity, uid };
-      if (!sameName(active)) active.name = name;
-      changed = true;
-      continue;
-    }
-    const archived = data.archivedLists.find(sameName) || data.archivedLists.find(sameHeading);
-    const list = { ...archived, id: archived?.id || randomUUID(), name, keepHeading: { entity: data.sharedEntity, uid } };
-    delete list.hiddenKeepHeading;
-    data.archivedLists = data.archivedLists.filter(entry => entry.id !== list.id);
-    data.lists.push(list);
-    changed = true;
-  }
-  const topLevelIds = new Set(items.filter(item => !nested.has(item.uid)).map(item => item.uid));
-  for (const list of data.lists) {
-    if (list.keepHeading?.entity !== data.sharedEntity || topLevelIds.has(list.keepHeading.uid)) continue;
-    const pending = data.haQueue.filter(job => job.listId === list.id);
-    for (const job of pending) {
-      if (job.type !== 'add' || pending.some(edit => edit.type === 'remove' && edit.itemId === job.id)) continue;
-      const check = pending.findLast(edit => edit.type === 'check' && edit.itemId === job.id);
-      data.items.push({ ...job.item, checked: check?.checked ?? job.item.checked, localOnly: true });
-    }
-    data.haQueue = data.haQueue.filter(job => job.listId !== list.id);
-    archiveStore(data, list);
-    changed = true;
-  }
-  if (!data.lists.length) {
-    const defaultStore = data.archivedLists.find(list => list.id === 'groceries');
-    const id = defaultStore ? randomUUID() : 'groceries';
-    data.lists.push({ id, name: 'Groceries' });
-    changed = true;
-  }
-  return changed;
-}
-
-function connectSharedChecklist(data, entity, snapshot) {
-  if (data.sharedEntity !== entity) {
-    data.sharedSnapshots = Object.fromEntries(Object.entries(data.haSnapshots).filter(([id]) => data.haBindings[id] === entity));
-  }
-  data.sharedEntity = entity;
-  data.haLayout = 'shared';
-  for (const job of data.haQueue) {
-    if (job.entity === entity && job.error) {
-      delete job.error;
-      delete job.attempts;
-      job.readyAt = Date.now();
-    }
-  }
-  replaceSnapshot(data, sharedSync, snapshot);
-}
-
-function replaceSnapshot(data, listId, remoteItems, addedUid, addedItem) {
-  if (listId === sharedSync) {
-    const storesChanged = reconcileSharedStores(data, remoteItems);
-    const previous = new Map(Object.values(data.sharedSnapshots).flat().map(item => [item.uid, item]));
-    const groups = sharedStoreItems(remoteItems, data.lists);
-    const snapshots = Object.fromEntries(Object.entries(groups).map(([id, items]) =>
-      [id, formatSnapshot(items, previous, id, [data.sharedEntity], addedUid, addedItem)]));
-    for (const { id } of data.archivedLists) {
-      if (data.sharedSnapshots[id]) snapshots[id] = data.sharedSnapshots[id];
-    }
-    if (JSON.stringify(data.sharedSnapshots) === JSON.stringify(snapshots)) return storesChanged;
-    data.sharedSnapshots = snapshots;
-    return true;
-  }
-  const previous = new Map((data.haSnapshots[listId] || []).map(item => [item.uid, item]));
-  const snapshot = formatSnapshot(remoteItems, previous, listId, [listId, data.haBindings[listId]], addedUid, addedItem);
-  if (JSON.stringify(data.haSnapshots[listId]) === JSON.stringify(snapshot)) return false;
-  data.haSnapshots[listId] = snapshot;
-  return true;
-}
-
-const statusError = (status, message) => Object.assign(new Error(message), { status });
 const cleanName = (value, limit) => typeof value === 'string' ? value.trim().replace(/\s+/gu, ' ').slice(0, limit) : '';
 const publicState = () => ({
-  revision: state.revision, lists: state.lists.map(({ id, name, website, keepHeading }) => ({
+  revision: store.state.revision, lists: store.state.lists.map(({ id, name, website, keepHeading }) => ({
     id, name, website,
-    ...(state.sharedEntity && keepHeading?.entity === state.sharedEntity ? { canDeleteFromKeep: true } : {}),
-    ...(deletingStore(state, id) ? { deleting: true } : {}),
+    ...(store.state.sharedEntity && keepHeading?.entity === store.state.sharedEntity ? { canDeleteFromKeep: true } : {}),
+    ...(deletingStore(store.state, id) ? { deleting: true } : {}),
   })),
-  items: visibleItems(state), routes: state.routes || defaultRoutes, demo,
-  archivedStores: state.archivedLists.map(list => list.name),
+  items: visibleItems(store.state), routes: store.state.routes || defaultRoutes, demo,
+  archivedStores: store.state.archivedLists.map(list => list.name),
   gemini: environmentGeminiKey ? 'managed' : websiteGeminiKey ? 'connected' : 'off',
   webSetup: webSetupAllowed,
   homeAssistant: {
@@ -263,83 +83,20 @@ const publicState = () => ({
     suggestedEntity: isTodoEntity(suggestedHaEntity) ? suggestedHaEntity : '',
     configured: Boolean(homeAssistant),
     managed: Boolean(environmentHaToken),
-    entity: state.haBindings.groceries || '',
-    sharedEntity: state.sharedEntity || '',
-    bindings: state.haBindings,
-    pending: state.haQueue.length,
-    error: state.haQueue.find(job => job.error)?.error || state.haErrors.groceries || '',
-    errors: Object.fromEntries(state.lists.map(({ id }) =>
-      [id, state.haQueue.find(job => job.listId === id && job.error)?.error
-        || state.haErrors[state.sharedEntity ? sharedSync : id] || ''])),
+    entity: store.state.haBindings.groceries || '',
+    sharedEntity: store.state.sharedEntity || '',
+    bindings: store.state.haBindings,
+    pending: store.state.haQueue.length,
+    error: store.state.haQueue.find(job => job.error)?.error || store.state.haErrors.groceries || '',
+    errors: Object.fromEntries(store.state.lists.map(({ id }) =>
+      [id, store.state.haQueue.find(job => job.listId === id && job.error)?.error
+        || store.state.haErrors[store.state.sharedEntity ? sharedSync : id] || ''])),
   },
 });
-let writeQueue = Promise.resolve();
-
-function mutate(update) {
-  const operation = writeQueue.then(async () => {
-    const next = structuredClone(state);
-    const result = update(next);
-    if (result.changed === false) return result;
-    next.revision += 1;
-    await mkdir(dirname(dataFile), { recursive: true, mode: 0o700 });
-    const temporary = `${dataFile}.next`;
-    await writeFile(temporary, JSON.stringify(next, null, 2), { mode: 0o600 });
-    await rename(temporary, dataFile);
-    state = next;
-    return result;
-  });
-  writeQueue = operation.catch(() => {});
-  return operation;
-}
-
-async function readJson(request, limit = 4096) {
-  if (request.headers['content-type']?.split(';')[0] !== 'application/json') {
-    throw statusError(415, 'Send JSON to this endpoint.');
-  }
-  const chunks = [];
-  let size = 0;
-  for await (const chunk of request) {
-    size += chunk.length;
-    if (size > limit) {
-      request.resume();
-      throw statusError(413, 'The request is too large.');
-    }
-    chunks.push(chunk);
-  }
-  try {
-    const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-    if (body && typeof body === 'object' && !Array.isArray(body)) return body;
-  } catch { /* Invalid request data. */ }
-  throw statusError(400, 'The request body is invalid.');
-}
-
-async function readPhoto(request) {
-  const limit = 1_000_000;
-  if (request.headers['content-type'] !== 'image/jpeg') {
-    throw statusError(415, 'Send a JPEG image to this endpoint.');
-  }
-  if (Number(request.headers['content-length']) > limit) throw statusError(413, 'The photo is too large.');
-  let size = 0;
-  const chunks = [];
-  for await (const chunk of request) {
-    size += chunk.length;
-    if (size > limit) throw statusError(413, 'The photo is too large.');
-    chunks.push(chunk);
-  }
-  const photo = Buffer.concat(chunks);
-  if (photo[0] !== 0xff || photo[1] !== 0xd8) throw statusError(400, 'Send a valid JPEG image.');
-  return photo;
-}
-
-function respond(response, status, payload) {
-  response.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
-  response.end(JSON.stringify(payload));
-}
-
 const productCache = new Map();
 async function lookup(code) {
-  if (state.catalog[code]) {
-    const item = state.catalog[code];
+  if (store.state.catalog[code]) {
+    const item = store.state.catalog[code];
     return typeof item === 'string' ? { name: item } : item;
   }
   if (demo && code === '3017620422003') return { name: 'Nutella' };
@@ -370,8 +127,8 @@ let manualListRefresh;
 let lastInitialRefresh = 0;
 
 function syncTargets() {
-  return state.sharedEntity ? [[sharedSync, state.sharedEntity]]
-    : Object.entries(state.haBindings).filter(([id]) => state.lists.some(list => list.id === id));
+  return store.state.sharedEntity ? [[sharedSync, store.state.sharedEntity]]
+    : Object.entries(store.state.haBindings).filter(([id]) => store.state.lists.some(list => list.id === id));
 }
 
 function startListSync(listId, entity, job, forceRefresh = false) {
@@ -393,7 +150,7 @@ function startListSync(listId, entity, job, forceRefresh = false) {
 function nextSyncJob(listId, manualJobs) {
   const earlierNames = new Set();
   const earlierItems = new Set();
-  return state.haQueue.find(entry => {
+  return store.state.haQueue.find(entry => {
     if (listId !== sharedSync && entry.listId !== listId) return false;
     const key = JSON.stringify([entry.listId, cleanName(entry.name, 120).toLowerCase()]);
     const itemId = entry.itemId || entry.id;
@@ -423,7 +180,7 @@ async function refreshLists(request, response) {
   if (!manualListRefresh) {
     manualListRefresh = (async () => {
       const started = Date.now();
-      const eligible = new Set(state.haQueue.filter(job => job.readyAt <= started || job.error).map(job => job.id));
+      const eligible = new Set(store.state.haQueue.filter(job => job.readyAt <= started || job.error).map(job => job.id));
       await Promise.all(syncingLists.values());
       if (updatingHomeAssistant) throw statusError(409, 'The Home Assistant connection is being updated. Try again shortly.');
       if (!homeAssistant) return;
@@ -460,7 +217,7 @@ async function syncHomeAssistantList(client, listId, entity, job, forceRefresh) 
         refreshError = error.message;
       }
     }
-    if (!shared && !state.haLayout && Object.keys(state.haBindings).length === 1 && Date.now() >= nextSharedDetection) {
+    if (!shared && !store.state.haLayout && Object.keys(store.state.haBindings).length === 1 && Date.now() >= nextSharedDetection) {
       nextSharedDetection = Date.now() + 60_000;
       const checklist = await client.sharedItems(entity).catch(() => null);
       if (checklist?.canIndent && Object.keys(checklist.children).length) {
@@ -483,20 +240,20 @@ async function syncHomeAssistantList(client, listId, entity, job, forceRefresh) 
         pending.baseline = baseline;
         return {};
       }).then(result => result.changed !== false);
-      const stillQueued = () => state.haQueue.some(entry => entry.id === job.id);
-      const store = shared && state.lists.find(list => list.id === job.listId);
-      if (shared && !store) return;
-      const sent = store
-        ? await sendToSharedChecklist(job, client, store.name, recordBaseline, stillQueued,
-          store.keepHeading?.entity === entity ? store.keepHeading.uid : undefined)
+      const stillQueued = () => store.state.haQueue.some(entry => entry.id === job.id);
+      const destination = shared && store.state.lists.find(list => list.id === job.listId);
+      if (shared && !destination) return;
+      const sent = destination
+        ? await sendToSharedChecklist(job, client, destination.name, recordBaseline, stillQueued,
+          destination.keepHeading?.entity === entity ? destination.keepHeading.uid : undefined)
         : await sendToHomeAssistant(job, client, recordBaseline, stillQueued);
       if (!sent) return;
       ({ snapshot, uid: addedUid } = sent);
     } else {
       snapshot = await readSnapshot();
       if (job) {
-        const uid = job.uid || snapshotsFor(state)[job.listId]?.find(item => item.id === job.itemId)?.uid;
-        const actionable = shared ? Object.values(sharedStoreItems(snapshot, state.lists)).flat() : snapshot;
+        const uid = job.uid || snapshotsFor(store.state)[job.listId]?.find(item => item.id === job.itemId)?.uid;
+        const actionable = shared ? Object.values(sharedStoreItems(snapshot, store.state.lists)).flat() : snapshot;
         const current = uid && actionable.find(item => item.uid === uid);
         if (current && (job.type === 'remove' || (current.status === 'completed') !== job.checked)) {
           if (job.type === 'remove') await client.remove(entity, uid);
@@ -560,24 +317,24 @@ async function updateHomeAssistant(request, response) {
     const body = await readJson(request);
     const listId = body.listId ?? 'groceries';
     const shared = body.shared === true;
-    if (!shared && !state.lists.some(list => list.id === listId)) throw statusError(400, 'Select a store list.');
-    if (!shared && state.sharedEntity) throw statusError(409, 'Disconnect the shared checklist before editing store connections.');
+    if (!shared && !store.state.lists.some(list => list.id === listId)) throw statusError(400, 'Select a store list.');
+    if (!shared && store.state.sharedEntity) throw statusError(409, 'Disconnect the shared checklist before editing store connections.');
     const connecting = request.method === 'PUT';
     const entity = connecting ? body.entity : '';
     const suppliedToken = connecting && typeof body.token === 'string' ? body.token.trim() : '';
     const nextToken = environmentHaToken || suppliedToken || storedHaToken;
     const nextClient = createHomeAssistant({ address: haAddress, token: nextToken });
-    const previousEntity = (shared ? state.sharedEntity : state.haBindings[listId]) || '';
+    const previousEntity = (shared ? store.state.sharedEntity : store.state.haBindings[listId]) || '';
     await Promise.all(syncingLists.values());
     const keepsQueuedDestination = shared && connecting && !previousEntity
-      && state.haQueue.every(job => job.entity === entity);
-    if (entity !== previousEntity && !keepsQueuedDestination && state.haQueue.some(job => shared || job.listId === listId)) {
+      && store.state.haQueue.every(job => job.entity === entity);
+    if (entity !== previousEntity && !keepsQueuedDestination && store.state.haQueue.some(job => shared || job.listId === listId)) {
       throw statusError(409, 'Wait for pending shopping changes to sync before changing the connection.');
     }
     let remoteItems;
     if (connecting) {
       if (!isTodoEntity(entity)) throw statusError(400, 'Enter a Home Assistant entity ID such as todo.groceries.');
-      if (!shared && Object.entries(state.haBindings).some(([id, bound]) => id !== listId && bound === entity)) {
+      if (!shared && Object.entries(store.state.haBindings).some(([id, bound]) => id !== listId && bound === entity)) {
         throw statusError(409, 'That Home Assistant list is already connected to another store.');
       }
       if (!nextClient || (suppliedToken && !/^[a-zA-Z0-9._-]{16,2048}$/.test(suppliedToken))) {
@@ -656,23 +413,7 @@ async function updateGemini(request, response) {
   }
 }
 
-let recognizing = false;
-async function getImageEvidence(photo) {
-  if (recognizing) throw statusError(503, 'The station is already checking a photo.');
-  const key = environmentGeminiKey || websiteGeminiKey;
-  if (!key) return recognizePhoto(photo);
-  recognizing = true;
-  try {
-    const [local, google] = await Promise.allSettled([recognizePhoto(photo), geminiPhoto(key, photo)]);
-    if (local.status === 'rejected' && google.status === 'rejected') throw local.reason;
-    return {
-      ...(local.status === 'fulfilled' ? local.value : { suggestions: [], preferred: '' }),
-      ...(google.status === 'fulfilled' ? { google: google.value } : { googleUnavailable: true }),
-    };
-  } finally {
-    recognizing = false;
-  }
-}
+const recognizePhoto = createPhotoRecognizer();
 
 const dataWrite = async (request, response, path) => {
   const body = await readJson(request, path === '/api/routes' ? 8192 : 4096);
@@ -856,7 +597,7 @@ const server = createServer(async (request, response) => {
       if (path === '/api/gemini' && ['PUT', 'DELETE'].includes(request.method)) return await updateGemini(request, response);
       if (path === '/api/home-assistant' && ['PUT', 'DELETE'].includes(request.method)) return await updateHomeAssistant(request, response);
       if (path === '/api/recognize' && request.method === 'POST') {
-        return respond(response, 200, await getImageEvidence(await readPhoto(request)));
+        return respond(response, 200, await recognizePhoto(await readPhoto(request), environmentGeminiKey || websiteGeminiKey));
       }
       const barcode = /^\/api\/products\/(\d{8,14})$/.exec(path)?.[1];
       if (barcode && request.method === 'GET') {

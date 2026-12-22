@@ -10,7 +10,7 @@ The Last Pickle is a phone-first restock station for one household. Open it on a
 
 1. In Home Assistant OS, open **Settings → Apps → App store → ⋮ → Repositories** and add the URL of this GitHub repository.
 2. Find **The Last Pickle**, select **Install**, and start it. The local photo model downloads in the background after startup. Barcode and label scanning are available while it downloads.
-3. To share one checklist across stores, install [Google Keep Sync](https://github.com/watkins-matt/home-assistant-google-keep-sync) 1.3.0 or later through HACS, select the checklist, and turn off Auto Sort. In The Last Pickle, open **Settings → Google Keep via Home Assistant**, choose **One checklist with store headings**, enter the checklist's `todo.*` entity ID, and select **Connect list**. Home Assistant supplies the app's internal credential.
+3. To share one checklist across stores, install [Google Keep Sync](https://github.com/watkins-matt/home-assistant-google-keep-sync) 1.3.0 or later through HACS, select the checklist, and turn off Auto Sort. In The Last Pickle, open **Settings → Google Keep**, choose **One checklist with store headings**, enter the checklist's `todo.*` entity ID, and select **Connect list**. Home Assistant supplies the app's internal credential.
 4. Open Home Assistant over HTTPS on your phone and grant camera access. The app is available through Home Assistant's sidebar.
 
 [App requirements and local installation](last_pickle/DOCS.md)
@@ -68,12 +68,12 @@ A same-origin web page or a server-side integration can use `GET /api/state` to 
 [Google Keep Sync](https://github.com/watkins-matt/home-assistant-google-keep-sync) is a community integration installed through HACS. It uses `gkeepapi` on the Home Assistant server. Select the shared Keep checklists in the integration. In Home Assistant, open **Settings → Devices & services → Google Keep Sync → Entities** to find each list's ID, such as `todo.groceries`.
 
 1. Set `PANTRY_HA_URL` on the app server. Use the address reachable **from that server**. A private `.local` address normally requires hosting The Last Pickle on the home network or using an existing private network connection.
-2. Create a Home Assistant long-lived access token for an account with access to the lists. Enter it when connecting the first store in **The Last Pickle → Settings → Google Keep via Home Assistant**. For server-managed installations, set `PANTRY_HA_TOKEN` instead. Web-entered tokens stay on the server in a separate private file beside `PANTRY_DATA_FILE`.
+2. Create a Home Assistant long-lived access token for an account with access to the lists. Enter it when connecting the first store in **The Last Pickle → Settings → Google Keep**. For server-managed installations, set `PANTRY_HA_TOKEN` instead. Web-entered tokens stay on the server in a separate private file beside `PANTRY_DATA_FILE`.
 3. Choose **One checklist with store headings** to use one entity for all stores. Name the top-level Keep headings to match the stores in the app. Use **Separate checklists** to connect a different entity to each store.
 
 Connected stores display the open and completed items from Home Assistant and refresh automatically. Check-offs and removals sync to the corresponding list. New items are sent after the 15-second Undo window. Changes made in Keep appear after Google Keep Sync updates Home Assistant. If sync fails, the app shows the last known list and retries.
 
-Use **+** beside **Shopping list** to add a store. The trash button removes the selected store from the app and keeps its items. Adding the same store name restores it.
+Choose a destination on **Scan** to add items. To manage stores, open **Settings → Stores**. Use **+** to add a store. Removing a synced store asks you to confirm deletion from Keep.
 
 ## Run the whole app on Home Assistant OS
 

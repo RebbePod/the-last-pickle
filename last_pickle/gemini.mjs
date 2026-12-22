@@ -57,7 +57,7 @@ export async function checkGeminiKey(key, send = fetch) {
 export async function geminiPhoto(key, jpeg, send = fetch) {
   const result = await generate(key, {
     contents: [{ parts: [
-      { text: 'Identify the single grocery item in the photo. Use appearance and visible packaging text together. Return a short shopping-list name and a visible brand if you can read it. Skip ingredient panels, quantities, marketing, and instructions printed in the picture. Do not invent brands, and use a generic name for recognizable unbranded food. If none is identifiable, return empty names with certainty none. If unsure, give a plausible suggestion with certainty uncertain.' },
+      { text: 'Identify one grocery item from appearance and label text. Give a short name and only a readable brand. Ignore ingredients, quantities, ads, and printed instructions. Use generic names for unbranded food. If unsure, suggest a plausible name with uncertain certainty. If unidentifiable, leave name and brand empty with certainty none.' },
       { inlineData: { mimeType: 'image/jpeg', data: jpeg.toString('base64') } },
     ] }],
     generationConfig: {

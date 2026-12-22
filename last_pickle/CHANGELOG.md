@@ -1,3 +1,10 @@
+# 0.1.12
+
+- Open to a full-screen scanner on phones. Start the camera automatically after permission is granted, and select the destination store on the Scan screen.
+- Add recognized barcodes immediately with Undo. Review photos and labels in a compact sheet.
+- Put store management and integrations in Settings.
+- Split server responsibilities into modules and reuse recent Gemini results for identical photos.
+
 # 0.1.11
 
 - Remove a synced store from the app picker when its heading is removed from Google Keep.

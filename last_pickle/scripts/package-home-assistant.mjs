@@ -16,7 +16,7 @@ try {
   await Promise.all([
     ...['package.json', 'package-lock.json', 'index.html', 'vite.config.js', 'server.mjs', 'home-assistant.mjs', 'vision.mjs', 'gemini.mjs']
       .map(name => copyFile(join(root, name), join(app, name))),
-    ...['src', 'public'].map(name => cp(join(root, name), join(app, name), { recursive: true })),
+    ...['src', 'public', 'server'].map(name => cp(join(root, name), join(app, name), { recursive: true })),
     ...['config.yaml', 'Dockerfile', 'DOCS.md', '.dockerignore']
       .map(name => copyFile(join(root, name), join(app, name))),
     copyFile(join(root, 'home-assistant', 'run.mjs'), join(app, 'home-assistant', 'run.mjs')),

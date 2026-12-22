@@ -16,6 +16,8 @@ document.querySelectorAll('[data-icon]').forEach(element => {
 const $ = id => document.getElementById(id);
 
 const destinations = $('destination');
+const scanDestinations = $('scan-destination');
+const settingsDestinations = $('settings-destination');
 const video = $('camera');
 const flashlightButton = $('flashlight');
 const scanner = $('scanner');
@@ -30,13 +32,12 @@ const sources = {
   'home-assistant': { icon: 'list-checks', name: 'Home Assistant' },
 };
 
-const defaultHint = 'Place one item in the frame.';
-const designs = new Set(['tile', 'receipt', 'film']);
+const defaultHint = 'Aim at a barcode';
 const query = new URLSearchParams(location.search);
 const embedded = query.get('embed') === '1';
 
 function readSettings() {
-  const defaults = { ding: true, speak: false, voice: false, awake: true, flashlight: false, design: 'tile' };
+  const defaults = { ding: true, speak: false, voice: false, awake: true, flashlight: false, autoCamera: true };
   try {
     const current = localStorage.getItem('pantry.preferences');
     if (current) return { ...defaults, ...JSON.parse(current) };
@@ -55,6 +56,7 @@ let selected = settings.destination || 'groceries';
 let state = { revision: -1, lists: [], items: [], routes: defaultRoutes };
 let connection = 'connecting';
 let listRenderKey = '';
+let destinationOptionsKey = '';
 let haStoresRenderKey = '';
 let purchasedExpanded;
 let itemDraft;
@@ -65,6 +67,7 @@ let audio;
 let stream;
 let cameraRequest = 0;
 let starting = false;
+let autoCameraAttempted = false;
 let flashlightTrack;
 let flashlightOn = false;
 let changingFlashlight = false;
@@ -80,24 +83,6 @@ function saveSettings() {
   catch { /* Some browser privacy modes disallow persistent settings. */ }
 }
 
-
-function setDesign(design, persist = false) {
-  const selectedDesign = designs.has(design) ? design : 'tile';
-  document.body.dataset.design = selectedDesign;
-  const themeColor = { tile: '#f4f6fc', receipt: '#f7f0e4', film: '#eaf1e8' }[selectedDesign];
-  document.querySelector('meta[name="theme-color"]').content = themeColor;
-  for (const button of document.querySelectorAll('[data-choose-design]')) {
-    button.setAttribute('aria-pressed', button.dataset.chooseDesign === selectedDesign);
-  }
-  if (persist) {
-    settings.design = selectedDesign;
-    saveSettings();
-    if (query.has('design')) {
-      query.delete('design');
-      history.replaceState(null, '', location.pathname + (query.size ? '?' + query : '') + location.hash);
-    }
-  }
-}
 
 function prepareChime() {
   if (!settings.ding) return;
@@ -145,7 +130,7 @@ function closeToast() {
 
 function hint(message, resetAfter = 0) {
   clearTimeout(feedbackTimer);
-  $('scan-hint').textContent = message || defaultHint;
+  $('scan-hint').textContent = message ?? (stream ? defaultHint : '');
   if (resetAfter) feedbackTimer = setTimeout(() => hint(), resetAfter);
 }
 
@@ -206,6 +191,7 @@ function applyState(next) {
   renderGeminiSettings();
   renderHomeAssistantSettings();
   renderLists();
+  maybeStartCamera();
   const linked = state.homeAssistant?.sharedEntity || Object.keys(state.homeAssistant?.bindings || {}).length;
   if (linked && !openedConnectedLists) {
     openedConnectedLists = true;
@@ -237,9 +223,18 @@ function renderLists() {
   if (key === listRenderKey) return;
   listRenderKey = key;
   const lastFocus = document.activeElement?.dataset?.focusItem;
-  destinations.replaceChildren(...state.lists.map(list => new Option(list.name, list.id, false, list.id === selected)));
-  $('remove-list').hidden = !activeList || state.lists.length < 2;
-  $('remove-list').disabled = Boolean(activeList?.deleting);
+  const optionsKey = JSON.stringify([selected, state.lists.map(({ id, name }) => [id, name])]);
+  if (optionsKey !== destinationOptionsKey) {
+    destinationOptionsKey = optionsKey;
+    const managedStore = settingsDestinations.value;
+    for (const control of [destinations, scanDestinations, settingsDestinations]) {
+      const requested = control === settingsDestinations && state.lists.some(list => list.id === managedStore)
+        ? managedStore : selected;
+      control.replaceChildren(...state.lists.map(list => new Option(list.name, list.id, false, list.id === requested)));
+      control.disabled = !state.lists.length;
+    }
+  }
+  renderStoreActions();
   const website = storeWebsite(activeList?.website || state.routes.find(rule => brandWords(rule.store) === brandWords(activeList?.name))?.website);
   $('store-website').hidden = !website;
   if (website) $('store-website').href = website;
@@ -263,6 +258,12 @@ function renderLists() {
       .find(element => element.dataset.focusItem === lastFocus && !element.closest('[hidden]'));
     (replacement || (purchased.length && !showPurchased ? $('purchased-toggle') : $('quick-name'))).focus({ preventScroll: true });
   }
+}
+
+function renderStoreActions() {
+  const store = state.lists.find(list => list.id === settingsDestinations.value);
+  $('remove-list').hidden = !store || state.lists.length < 2;
+  $('remove-list').disabled = Boolean(store?.deleting);
 }
 
 function itemRow(item) {
@@ -335,12 +336,12 @@ async function addItem(name, source, { code, brand, routeBrand, listId = selecte
   const list = state.lists.find(entry => entry.id === data.item.listId);
   if (data.duplicate) {
     const message = `${data.item.name} is already on ${list.name}.`;
-    hint(message, 3500);
     showToast(message);
+    hint();
     return;
   }
   const message = `Added ${data.item.name} to ${list.name}.`;
-  hint(message, 4000);
+  hint();
   showToast(message, { action: () => removeItem(data.item.id, `Removed ${data.item.name}.`) });
   if (playChime) ding();
   if (source !== 'manual') say(message);
@@ -367,7 +368,7 @@ function openItem({ source = 'manual', name = '', code, brand, route, descriptio
   if (route && !routedList) destination.prepend(new Option(route.store, 'brand-route'));
   destination.value = route ? routedList?.id || 'brand-route' : listId;
   itemDraft = { source, code, brand, route, listId, playChime: !name && !suggestions.length };
-  $('item-title').textContent = jpeg || code ? 'Review scan' : 'Add an item';
+  $('item-title').textContent = jpeg || code ? 'Add scan' : 'Add item';
   $('item-description').textContent = description || '';
   $('item-description').hidden = !description;
   $('item-route').hidden = !route;
@@ -391,7 +392,8 @@ function openItem({ source = 'manual', name = '', code, brand, route, descriptio
     return button;
   }));
   $('item-dialog').showModal();
-  if (name) $('item-name').select();
+  if (jpeg && name) $('item-submit').focus({ preventScroll: true });
+  if (source === 'manual') $('item-name').focus({ preventScroll: true });
 }
 
 function updateSuggestionSelection() {
@@ -403,10 +405,10 @@ function updateSuggestionSelection() {
 
 function syncPage() {
   const page = location.hash === '#lists' ? 'lists' : 'station';
+  const previous = document.body.dataset.page;
   document.body.dataset.page = page;
   $('station-panel').hidden = page === 'lists';
-  $('page-title').innerHTML = page === 'lists' ? 'Shopping lists<span>.</span>' : 'Scan an item<span>.</span>';
-  $('page-description').textContent = page === 'lists' ? 'Pick a store and check off items as you shop.' : 'Barcode, label, or photo. One scan.';
+  document.querySelector('meta[name="theme-color"]').content = page === 'station' ? '#111b16' : '#f4f6f3';
   document.querySelectorAll('.top-nav a').forEach(link => {
     if (link.dataset.page === page) link.setAttribute('aria-current', 'page');
     else link.removeAttribute('aria-current');
@@ -414,6 +416,9 @@ function syncPage() {
   if (page === 'lists') {
     stopCamera();
     stopVoice();
+  } else {
+    if (previous === 'lists') autoCameraAttempted = false;
+    maybeStartCamera();
   }
 }
 
@@ -421,7 +426,6 @@ function syncPage() {
 function updateScanner() {
   scanner.dataset.listening = Boolean(recognition);
   scanner.classList.toggle('has-camera', Boolean(stream));
-  $('view-state').textContent = recognition ? 'Listening' : stream ? 'Camera on' : 'Camera off';
   $('stop-camera').hidden = !stream;
   flashlightButton.hidden = !flashlightTrack;
   flashlightButton.disabled = starting || changingFlashlight;
@@ -476,6 +480,7 @@ async function keepAwake() {
 
 async function startCamera() {
   if (stream || starting) return;
+  autoCameraAttempted = true;
   if (!navigator.mediaDevices?.getUserMedia) {
     hint('Camera access needs a secure browser. You can still use a photo.');
     showToast('Open The Last Pickle over HTTPS to use the camera.', { error: true });
@@ -529,6 +534,12 @@ async function startCamera() {
   }
 }
 
+function maybeStartCamera() {
+  if (!settings.autoCamera || autoCameraAttempted || connection !== 'online' || !selected
+    || document.hidden || document.body.dataset.page !== 'station' || document.querySelector('dialog[open]')) return;
+  void startCamera();
+}
+
 function stopCamera() {
   cameraRequest += 1;
   starting = false;
@@ -554,7 +565,8 @@ async function scanFrame() {
   const activeStream = stream;
   if (!activeStream) return;
   try {
-    if (video.readyState < 2 || working || document.hidden || document.querySelector('dialog[open]')) return;
+    if (video.readyState < 2 || working || !selected || connection !== 'online'
+      || document.hidden || document.querySelector('dialog[open]')) return;
     const code = await readBarcode(drawFrame(video, scanTarget, canvas, 720));
     if (stream !== activeStream || working || document.querySelector('dialog[open]')) return;
     if (!code) {
@@ -630,11 +642,8 @@ async function scanItem(image, listId, { code, active = () => document.body.data
   const photo = imageResult.status === 'fulfilled' ? imageResult.value : null;
   const result = combineScan({ product, ocr, photo, routes: state.routes });
   const found = result.name || result.suggestions.length;
-  const description = found ? 'Check the match before adding.'
-    : code ? 'Barcode read. No product match yet.'
-    : !ocr && !photo ? 'Scan unavailable. Enter the name or try another photo.'
-    : 'No clear match. Enter the name or try another photo.';
-  hint(found ? 'Match ready' : 'No clear match', 3500);
+  const description = found ? '' : code ? 'Barcode not found' : 'No match';
+  hint();
   if (found) ding();
   openItem({ ...result, description, code, listId, jpeg });
 }
@@ -795,7 +804,7 @@ async function refreshConnectedLists(initial = false) {
 }
 $('refresh-lists').addEventListener('click', () => void refreshConnectedLists());
 $('remove-list').addEventListener('click', () => {
-  const list = state.lists.find(entry => entry.id === selected);
+  const list = state.lists.find(entry => entry.id === settingsDestinations.value);
   if (!list || list.deleting) return;
   $('remove-store-form').dataset.listId = list.id;
   $('remove-store-title').textContent = `Remove ${list.name}?`;
@@ -881,10 +890,11 @@ $('open-settings').addEventListener('click', () => {
 $('settings-dialog').addEventListener('close', () => {
   $('gemini-key').value = '';
   $('home-assistant-token').value = '';
+  maybeStartCamera();
 });
 for (const [id, preference] of Object.entries({
   'ding-feedback': 'ding', 'voice-input': 'voice', 'spoken-feedback': 'speak', 'keep-awake': 'awake',
-  'flashlight-default': 'flashlight',
+  'flashlight-default': 'flashlight', 'camera-auto': 'autoCamera',
 })) {
   const control = $(id);
   control.checked = settings[preference];
@@ -892,13 +902,11 @@ for (const [id, preference] of Object.entries({
     settings[preference] = control.checked;
     if (preference === 'voice' && !control.checked) stopVoice();
     if (preference === 'ding' && control.checked) prepareChime();
+    if (preference === 'autoCamera' && control.checked) autoCameraAttempted = false;
     saveSettings();
     updateScanner();
     void keepAwake();
   });
-}
-for (const button of document.querySelectorAll('[data-choose-design]')) {
-  button.addEventListener('click', () => setDesign(button.dataset.chooseDesign, true));
 }
 $('routes-form').addEventListener('submit', event => {
   event.preventDefault();
@@ -1040,6 +1048,7 @@ $('login-form').addEventListener('submit', async event => {
     applyState(await request('/api/session', { method: 'POST', body: { key: $('access-key').value } }));
     $('access-key').value = '';
     $('login-dialog').close();
+    maybeStartCamera();
   } catch (error) {
     $('login-error').textContent = error.message;
   } finally {
@@ -1054,6 +1063,11 @@ $('toast-undo').addEventListener('click', () => {
   void action?.();
 });
 destinations.addEventListener('change', event => selectList(event.target.value));
+scanDestinations.addEventListener('change', event => selectList(event.target.value));
+settingsDestinations.addEventListener('change', renderStoreActions);
+document.querySelector('.top-nav [data-page="station"]').addEventListener('click', () => {
+  if (document.body.dataset.page === 'station' && connection === 'online') void startCamera();
+});
 $('purchased-toggle').addEventListener('click', () => {
   purchasedExpanded = $('purchased-toggle').getAttribute('aria-expanded') !== 'true';
   renderLists();
@@ -1062,10 +1076,16 @@ window.addEventListener('hashchange', syncPage);
 window.addEventListener('online', refresh);
 window.addEventListener('offline', () => setConnection('offline'));
 window.addEventListener('pagehide', () => {
+  if (stream || starting) autoCameraAttempted = false;
   stopCamera();
   stopVoice();
 });
+window.addEventListener('pageshow', maybeStartCamera);
 document.addEventListener('visibilitychange', () => {
+  if (document.hidden && (stream || starting)) {
+    stopCamera();
+    autoCameraAttempted = false;
+  }
   void keepAwake();
   if (!document.hidden && connection !== 'locked') void refresh();
 });
@@ -1078,7 +1098,6 @@ if (embedded) {
 if (embedded || (window.self !== window.top && document.querySelector('base'))) {
   document.querySelector('.embedded-open').hidden = false;
 }
-setDesign(query.get('design') || settings.design);
 window.addEventListener('pointerdown', prepareChime, { passive: true });
 window.addEventListener('keydown', prepareChime);
 syncPage();

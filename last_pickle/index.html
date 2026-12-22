@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#f4f6fc">
+  <meta name="theme-color" content="#111b16">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="description" content="Scan groceries into your household shopping list.">
   <link rel="icon" href="/app-icon.png">
@@ -11,11 +11,11 @@
   <link rel="manifest" href="/manifest.webmanifest">
   <title>The Last Pickle</title>
 </head>
-<body data-design="tile">
+<body data-page="station">
   <header class="site-header">
     <div class="header-inner">
       <a class="brand" href="#station" aria-label="The Last Pickle home">
-        <span class="brand-icon" data-icon="scan-line"></span><span>The Last<span class="brand-end"> Pickle</span></span>
+        <span class="brand-icon" data-icon="scan-line"></span><span>The Last Pickle</span>
       </a>
       <nav class="top-nav" aria-label="Main navigation">
         <a href="#station" data-page="station"><span data-icon="scan-line"></span>Scan</a>
@@ -27,21 +27,18 @@
   </header>
 
   <main class="layout">
-    <section class="page-heading">
-      <div>
-        <h1 id="page-title">Scan an item<span>.</span></h1>
-        <p id="page-description">Barcode, label, or photo. One scan.</p>
-      </div>
-      <div class="station-status" id="station-status" role="status"><span class="status-dot"></span><span id="connection-text">Connecting</span></div>
-    </section>
-
+    <div class="station-status" id="station-status" role="status" data-state="connecting"><span class="status-dot"></span><span id="connection-text">Connecting</span></div>
     <div class="workspace">
       <section id="station-panel" aria-label="Item capture">
         <div class="scanner" id="scanner">
           <video id="camera" autoplay playsinline muted hidden aria-label="Live rear camera feed"></video>
           <div class="scanner-shade"></div>
           <div class="scanner-top">
-            <span class="view-tag"><span class="view-dot"></span><span id="view-state">Camera off</span></span>
+            <div class="scan-store">
+              <span data-icon="store"></span>
+              <select id="scan-destination" aria-label="Add scans to store" disabled></select>
+              <span data-icon="chevron-down"></span>
+            </div>
             <div class="scanner-controls">
               <button type="button" class="scanner-icon" id="flashlight" aria-label="Flashlight" aria-pressed="false" title="Flashlight" data-icon="flashlight" hidden></button>
               <button type="button" class="scanner-icon" id="stop-camera" aria-label="Turn off camera" title="Turn off camera" data-icon="video-off" hidden></button>
@@ -49,15 +46,19 @@
           </div>
           <div class="scan-target" aria-hidden="true"><i></i><i></i><i></i><i></i><span></span></div>
           <div class="scanner-bottom">
-            <p id="scan-hint" aria-live="polite">Place one item in the frame.</p>
-            <button type="button" id="camera-action" class="camera-action"><span data-icon="camera"></span><span id="camera-action-label">Start camera</span></button>
+            <p id="scan-hint" aria-live="polite"></p>
+            <div class="capture-controls">
+              <div class="capture-side">
+                <button type="button" class="scanner-icon" id="upload-button" aria-label="Upload photo" title="Upload photo" data-icon="image-up"></button>
+                <input id="photo-input" type="file" accept="image/*" hidden>
+              </div>
+              <button type="button" id="camera-action" class="camera-action"><span data-icon="camera"></span><span id="camera-action-label">Start camera</span></button>
+              <div class="capture-side">
+                <button type="button" class="scanner-icon" id="type-item" aria-label="Type item" title="Type item" data-icon="keyboard"></button>
+                <button type="button" class="scanner-icon" id="voice-mode" aria-label="Voice entry" title="Voice entry" aria-pressed="false" data-icon="mic" hidden></button>
+              </div>
+            </div>
           </div>
-        </div>
-        <div class="capture-footer">
-          <button type="button" class="text-button" id="upload-button"><span data-icon="image-up"></span>Upload photo</button>
-          <input id="photo-input" type="file" accept="image/*" hidden>
-          <button type="button" class="text-button" id="type-item"><span data-icon="keyboard"></span>Type item</button>
-          <button type="button" class="text-button" id="voice-mode" aria-pressed="false" hidden><span data-icon="mic"></span>Voice</button>
         </div>
       </section>
 
@@ -65,8 +66,6 @@
         <div class="list-header">
           <div class="list-heading-icon" data-icon="shopping-basket"></div>
           <div class="list-heading-text"><h2 id="list-heading">Shopping list</h2></div>
-          <button type="button" id="new-list" class="icon-button new-list" aria-label="New shopping list" title="New shopping list" data-icon="plus"></button>
-          <button type="button" id="remove-list" class="icon-button" aria-label="Remove selected store" title="Remove selected store" data-icon="trash-2" hidden></button>
         </div>
         <div class="destination">
           <div class="select-wrap">
@@ -146,70 +145,77 @@
   <dialog id="settings-dialog" class="settings-dialog">
     <div class="dialog-inner">
       <div class="dialog-heading"><h2>Settings</h2><button type="button" data-close aria-label="Close" data-icon="x"></button></div>
-      <fieldset class="settings-section">
-        <legend>Appearance</legend>
-        <div class="design-grid" aria-label="Scanner design">
-          <button type="button" data-choose-design="tile" aria-pressed="false"><i></i><span>Tile</span></button>
-          <button type="button" data-choose-design="receipt" aria-pressed="false"><i></i><span>Receipt</span></button>
-          <button type="button" data-choose-design="film" aria-pressed="false"><i></i><span>Film</span></button>
-        </div>
+      <fieldset class="settings-section scan-settings">
+        <legend>Scanning</legend>
+        <label class="check-setting"><span>Start camera on Scan</span><input type="checkbox" id="camera-auto"></label>
+        <label class="check-setting"><span>Flashlight at startup</span><input type="checkbox" id="flashlight-default"></label>
+        <label class="check-setting"><span>Keep screen awake</span><input type="checkbox" id="keep-awake"></label>
+        <label class="check-setting"><span>Confirmation chime</span><input type="checkbox" id="ding-feedback"></label>
+        <label class="check-setting"><span>Voice entry</span><input type="checkbox" id="voice-input"></label>
+        <label class="check-setting"><span>Spoken confirmations</span><input type="checkbox" id="spoken-feedback"></label>
       </fieldset>
-      <fieldset class="settings-section">
-        <legend>Camera and sound</legend>
-        <label class="check-setting"><input type="checkbox" id="ding-feedback"> <span>Confirmation chime</span></label>
-        <label class="check-setting"><input type="checkbox" id="voice-input"> <span>Voice entry button</span></label>
-        <label class="check-setting"><input type="checkbox" id="spoken-feedback"> <span>Spoken confirmations</span></label>
-        <label class="check-setting"><input type="checkbox" id="keep-awake"> <span>Keep screen on while scanning</span></label>
-        <label class="check-setting"><input type="checkbox" id="flashlight-default"> <span>Turn flashlight on when camera starts</span></label>
-      </fieldset>
-      <form id="routes-form" class="settings-section">
-        <h3>Brand routing</h3>
-        <label class="field-label" for="brand-rules">Brand = Store | optional HTTPS website</label>
-        <textarea id="brand-rules" rows="5" maxlength="3600" spellcheck="false"></textarea>
-        <button class="secondary-button" type="submit" id="save-routes">Save rules</button>
-        <p class="field-hint" id="routes-status" role="status"></p>
-      </form>
-      <form id="home-assistant-form" class="settings-section">
-        <h3>Google Keep via Home Assistant <span id="home-assistant-status"></span></h3>
-        <div id="home-assistant-controls" hidden>
-          <label class="field-label" for="home-assistant-mode">Checklist layout</label>
-          <select id="home-assistant-mode">
-            <option value="shared">One checklist with store headings</option>
-            <option value="separate">Separate checklists</option>
-          </select>
-          <div id="home-assistant-store-field" hidden>
-            <label class="field-label" for="home-assistant-store">Store list</label>
-            <select id="home-assistant-store"></select>
-          </div>
-          <label class="field-label" for="home-assistant-entity">To-do entity ID</label>
-          <input id="home-assistant-entity" placeholder="todo.groceries" maxlength="155" autocomplete="off" spellcheck="false">
-          <div id="home-assistant-token-field">
-            <label class="field-label" for="home-assistant-token">Home Assistant access token</label>
-            <input type="password" id="home-assistant-token" maxlength="2048" autocomplete="off">
-          </div>
-          <div class="dialog-actions">
-            <button type="submit" class="primary-button" id="save-home-assistant">Connect list</button>
-            <button type="button" class="secondary-button" id="remove-home-assistant" hidden>Disconnect</button>
-          </div>
+      <details class="settings-section settings-group">
+        <summary>Stores</summary>
+        <div class="settings-store">
+          <select id="settings-destination" aria-label="Store to manage" disabled></select>
+          <button type="button" id="new-list" class="icon-button new-list" aria-label="New shopping list" title="New shopping list" data-icon="plus"></button>
+          <button type="button" id="remove-list" class="icon-button" aria-label="Remove selected store" title="Remove selected store" data-icon="trash-2" hidden></button>
         </div>
-        <p class="field-hint" id="home-assistant-hint"></p>
-        <p class="field-hint" id="home-assistant-message" role="status"></p>
-        <a class="text-button" href="https://my.home-assistant.io/redirect/hacs_repository/?owner=watkins-matt&amp;repository=home-assistant-google-keep-sync&amp;category=integration" target="_blank" rel="noopener noreferrer">Open Google Keep Sync in HACS <span data-icon="external-link"></span></a>
-      </form>
-      <form id="gemini-form" class="settings-section">
-        <h3>Google Gemini <span id="gemini-status"></span></h3>
-        <p>Optional. Sends scan images to Google for broader item recognition.</p>
-        <div id="gemini-controls">
-          <label class="field-label" for="gemini-key">Google AI Studio API key</label>
-          <input type="password" id="gemini-key" autocomplete="off" spellcheck="false" autocapitalize="none" autocorrect="off">
-          <div class="dialog-actions">
-            <button type="submit" class="primary-button" id="save-gemini">Connect</button>
-            <button type="button" class="secondary-button" id="remove-gemini" hidden>Disconnect</button>
-            <a class="text-button" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">Get a key <span data-icon="external-link"></span></a>
+      </details>
+      <details class="settings-section settings-group">
+        <summary>Brand rules</summary>
+        <form id="routes-form">
+          <label class="field-label" for="brand-rules">Brand = Store | optional HTTPS website</label>
+          <textarea id="brand-rules" rows="5" maxlength="3600" spellcheck="false"></textarea>
+          <button class="secondary-button" type="submit" id="save-routes">Save rules</button>
+          <p class="field-hint" id="routes-status" role="status"></p>
+        </form>
+      </details>
+      <details class="settings-section settings-group">
+        <summary>Google Keep <span id="home-assistant-status"></span></summary>
+        <form id="home-assistant-form">
+          <div id="home-assistant-controls" hidden>
+            <label class="field-label" for="home-assistant-mode">Checklist layout</label>
+            <select id="home-assistant-mode">
+              <option value="shared">One checklist with store headings</option>
+              <option value="separate">Separate checklists</option>
+            </select>
+            <div id="home-assistant-store-field" hidden>
+              <label class="field-label" for="home-assistant-store">Store list</label>
+              <select id="home-assistant-store"></select>
+            </div>
+            <label class="field-label" for="home-assistant-entity">To-do entity ID</label>
+            <input id="home-assistant-entity" placeholder="todo.groceries" maxlength="155" autocomplete="off" spellcheck="false">
+            <div id="home-assistant-token-field">
+              <label class="field-label" for="home-assistant-token">Home Assistant access token</label>
+              <input type="password" id="home-assistant-token" maxlength="2048" autocomplete="off">
+            </div>
+            <div class="dialog-actions">
+              <button type="submit" class="primary-button" id="save-home-assistant">Connect list</button>
+              <button type="button" class="secondary-button" id="remove-home-assistant" hidden>Disconnect</button>
+            </div>
           </div>
-        </div>
-        <p class="field-hint" id="gemini-message" role="status"></p>
-      </form>
+          <p class="field-hint" id="home-assistant-hint"></p>
+          <p class="field-hint" id="home-assistant-message" role="status"></p>
+          <a class="text-button" href="https://my.home-assistant.io/redirect/hacs_repository/?owner=watkins-matt&amp;repository=home-assistant-google-keep-sync&amp;category=integration" target="_blank" rel="noopener noreferrer">Open Google Keep Sync in HACS <span data-icon="external-link"></span></a>
+        </form>
+      </details>
+      <details class="settings-section settings-group">
+        <summary>Gemini <span id="gemini-status"></span></summary>
+        <form id="gemini-form">
+          <p>Optional. Sends scan images to Google for broader item recognition.</p>
+          <div id="gemini-controls">
+            <label class="field-label" for="gemini-key">Google AI Studio API key</label>
+            <input type="password" id="gemini-key" autocomplete="off" spellcheck="false" autocapitalize="none" autocorrect="off">
+            <div class="dialog-actions">
+              <button type="submit" class="primary-button" id="save-gemini">Connect</button>
+              <button type="button" class="secondary-button" id="remove-gemini" hidden>Disconnect</button>
+              <a class="text-button" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">Get a key <span data-icon="external-link"></span></a>
+            </div>
+          </div>
+          <p class="field-hint" id="gemini-message" role="status"></p>
+        </form>
+      </details>
     </div>
   </dialog>
 
