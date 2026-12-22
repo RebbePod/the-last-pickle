@@ -1,3 +1,8 @@
+# 0.1.25
+
+- Put Barcode to the left of Photo, with keyboard and voice entry on the same bottom row.
+- Stack flashlight and sound controls along the right edge and integrate Add store into the top-left corner of the store strip.
+
 # 0.1.24
 
 - Let the camera preview show through the store strip with a soft blur.

@@ -74,15 +74,21 @@ h1, h2, h3, p { margin: 0; }
   color: #fff;
 }
 #scan-swipe-area { position: absolute; inset: 0; touch-action: pan-y pinch-zoom; }
+.scanner-store-bar {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr);
+  align-items: center;
+  border-radius: 12px;
+  background: rgb(16 26 22 / 74%);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+}
 #scan-stores {
   --store-slot: clamp(108px, 34vw, 150px);
   display: flex;
   gap: 4px;
   overflow-x: auto;
   padding-inline: max(0px, calc((100% - var(--store-slot)) / 2));
-  background: rgb(16 26 22 / 74%);
-  -webkit-backdrop-filter: blur(10px);
-  backdrop-filter: blur(10px);
   mask-image: linear-gradient(90deg, transparent, black 5%, black 95%, transparent);
   overscroll-behavior-inline: contain;
   scrollbar-width: none;
@@ -118,26 +124,28 @@ h1, h2, h3, p { margin: 0; }
   pointer-events: none;
 }
 #scan-add-store {
-  position: absolute;
-  inset: 50px auto auto 0;
   width: 44px;
   height: 44px;
   border: 0;
+  border-radius: 10px;
   background: transparent;
+  color: #d4dfd8;
 }
-#scan-add-store > svg {
-  box-sizing: content-box;
-  padding: 5px;
-  border-radius: 50%;
-  background: var(--capture-bg);
-}
-#scan-add-store:hover > svg { background: var(--wash); }
+#scan-add-store:hover { background: rgb(255 255 255 / 14%); color: #fff; }
 .preview-controls {
   position: absolute;
-  inset: max(92px, calc(env(safe-area-inset-top) + 87px)) max(14px, env(safe-area-inset-right)) auto auto;
+  inset: auto max(8px, env(safe-area-inset-right)) max(88px, 22%) auto;
   display: flex;
-  gap: 6px;
+  flex-direction: column;
+  border-radius: 24px;
+  background: var(--capture-bg);
+  border: 1px solid var(--capture-line);
 }
+.preview-controls .scanner-icon { border: 0; background: transparent; }
+.preview-controls .scanner-icon + .scanner-icon { margin-top: 2px; }
+.preview-controls .scanner-icon:hover { background: var(--wash); }
+.preview-controls .scanner-icon[aria-pressed="true"] { color: var(--accent-deep); }
+.preview-controls #flashlight[aria-pressed="true"] { background: var(--frame); color: #15251c; }
 @media (prefers-reduced-motion: reduce) {
   #scan-stores button { transition: none; }
 }
@@ -152,12 +160,16 @@ h1, h2, h3, p { margin: 0; }
 .scan-target i:nth-child(4) { inset: auto 0 0 auto; border-width: 0 2px 2px 0; border-bottom-right-radius: 4px; }
 .scan-target span { position: absolute; top: 50%; left: 5%; width: 90%; height: 6px; border-block: 1px solid; opacity: .62; border-image: linear-gradient(90deg, transparent, var(--frame), transparent) 1; }
 .scanner[data-listening="true"] .scan-target { opacity: .3; }
-.scanner-bottom { position: absolute; inset: auto 18px 10px; text-align: center; }
-.scanner-bottom p { min-height: 1.4em; margin: 0 auto 14px; max-width: 28ch; color: var(--capture-ink); font-size: 14px; line-height: 1.4; }
-.capture-controls { display: flex; justify-content: flex-end; gap: 6px; margin-bottom: 8px; }
+.scanner-bottom { position: absolute; inset: auto 18px 10px; text-align: center; pointer-events: none; }
+.scanner-bottom button { pointer-events: auto; }
+.scanner-bottom p { margin: 0 auto 8px; max-width: 28ch; color: var(--capture-ink); font-size: 14px; line-height: 1.4; }
+.scanner-action-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; width: min(100%, 382px); margin-inline: auto; }
+.scanner-action-row > .camera-action { justify-self: center; }
+.capture-controls { display: flex; gap: 4px; }
 :is(.preview-controls, .capture-controls) .scanner-icon { width: 44px; height: 44px; }
-#manual-scan-actions { display: flex; justify-content: center; gap: 8px; }
-#manual-scan-actions .camera-action { min-width: 108px; }
+#manual-scan-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+#manual-scan-actions .camera-action { min-width: 0; gap: 4px; padding-inline: 4px; font-size: 12px; }
+#manual-scan-actions svg { width: 17px; height: 17px; }
 #scan-barcode { background: var(--capture-bg); color: var(--capture-ink); border: 1px solid var(--capture-line); }
 #scan-barcode:hover { background: var(--wash); }
 .camera-action { display: inline-flex; justify-content: center; align-items: center; gap: 7px; min-height: 48px; min-width: 118px; padding: 7px 13px; color: #15251c; background: var(--frame); border-radius: 999px; font-size: 13px; font-weight: 760; }
@@ -347,8 +359,9 @@ dialog > form > .primary-button { width: 100%; margin-top: 13px; }
   #station-panel { border: 0; border-radius: 0; }
   .scanner { height: 100dvh; min-height: 0; aspect-ratio: auto; }
   .scanner-top { inset: calc(13px + env(safe-area-inset-top)) max(8px, env(safe-area-inset-right)) auto max(8px, env(safe-area-inset-left)); }
-  .scan-target { inset-block-start: 45%; width: min(76%, 440px); height: min(32%, 280px); }
+  .scan-target { inset-block-start: 45%; width: min(76%, 440px, calc(100% - 112px)); height: min(32%, 280px); }
   .scanner-bottom { inset: auto max(12px, env(safe-area-inset-right)) calc(var(--nav-space) + 8px) max(12px, env(safe-area-inset-left)); }
+  .preview-controls { bottom: max(calc(var(--nav-space) + 92px), 22%); }
 
   .toast { inset: auto 12px calc(var(--nav-space) + 10px); width: auto; max-width: none; z-index: 6; }
   body[data-page="station"] .toast { bottom: calc(var(--nav-space) + 103px); }
@@ -360,13 +373,12 @@ dialog > form > .primary-button { width: 100%; margin-top: 13px; }
 }
 
 @media (orientation: landscape) and (max-height: 500px) and (pointer: coarse) {
-  .scanner-bottom { inset-inline: auto max(16px, env(safe-area-inset-right)); width: 280px; }
+  .scanner-bottom { inset-inline: auto max(16px, env(safe-area-inset-right)); width: min(340px, calc(100% - 32px)); }
   .scanner-bottom p { margin-bottom: 5px; }
   .scan-target { left: 42%; height: 35%; width: 46%; }
 }
 
 .scanner.has-camera .scanner-bottom p:not(:empty) { width: fit-content; padding: 5px 10px; border-radius: 8px; background: var(--capture-bg); }
-#toggle-chime[aria-pressed="true"] { background: var(--capture-bg); color: var(--capture-ink); }
 .entry-options { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .entry-options > div { min-width: 0; }
 .picker-trigger { display: flex; align-items: center; text-align: left; gap: 8px; min-height: 48px; width: 100%; padding: 0 10px; border: 1px solid var(--line); border-radius: 9px; background: var(--canvas); font-size: 14px; }
@@ -413,7 +425,8 @@ dialog > form > .primary-button { width: 100%; margin-top: 13px; }
 #item-custom-detail { margin-top: 8px; }
 
 @media (max-width: 355px) {
-  .capture-controls { gap: 4px; }
+  .scanner-action-row { gap: 5px; }
+  #manual-scan-actions .camera-action svg { display: none; }
 }
 
 
