@@ -7,7 +7,7 @@ import { appUrl } from './paths.js';
 import { version } from '../package.json';
 import { createSteadyFrameDetector, sampleFrame } from './steady-frame.js';
 
-const icons = import.meta.glob('/node_modules/lucide-static/icons/{barcode,camera,check,chevron-down,external-link,flashlight,focus,image,keyboard,list-checks,mic,pencil,plus,refresh-cw,scan-line,scan-text,settings-2,shopping-basket,store,trash-2,volume-2,volume-x,x}.svg', {
+const icons = import.meta.glob('/node_modules/lucide-static/icons/{barcode,camera,check,chevron-down,external-link,flashlight,image,keyboard,list-checks,mic,pencil,plus,refresh-cw,scan-line,scan-text,settings-2,shopping-basket,store,trash-2,volume-2,volume-x,x}.svg', {
   eager: true, query: '?raw', import: 'default',
 });
 const icon = name => icons[`/node_modules/lucide-static/icons/${name}.svg`] || '';
@@ -88,7 +88,7 @@ let working = false;
 let recognition;
 let wakeLock;
 let scanTimer;
-let scanRetry = false;
+let manualScan;
 let scanController;
 let scanningFrame = false;
 let heldCode;
@@ -260,9 +260,22 @@ $('store-picker-dialog').addEventListener('close', () => {
   activeStorePicker = undefined;
 });
 $('picker-new-store').addEventListener('click', () => openStoreForm({ picker: activeStorePicker }));
-$('scan-store-menu').addEventListener('click', event => {
-  openStorePicker(event.currentTarget, state.lists.filter(store => !store.deleting), selected, selectList);
-});
+$('scan-add-store').addEventListener('click', () => openStoreForm());
+
+let swipeTipTimer;
+let swipeTipShown = false;
+function updateSwipeTip() {
+  const tip = $('scan-store-hint');
+  if (document.body.dataset.page !== 'station' || scanStoreStrip.children.length < 2) {
+    clearTimeout(swipeTipTimer);
+    tip.hidden = true;
+    return;
+  }
+  if (swipeTipShown) return;
+  swipeTipShown = true;
+  tip.hidden = false;
+  swipeTipTimer = setTimeout(() => { tip.hidden = true; }, 3500);
+}
 
 const scanStoreStrip = $('scan-stores');
 let scanStoreScrollTimer;
@@ -307,7 +320,7 @@ function renderScanStores() {
     }));
   }
   for (const button of strip.children) button.setAttribute('aria-pressed', button.value === selected);
-  $('scan-store-hint').hidden = stores.length < 2;
+  updateSwipeTip();
   revealScanStore(strip.querySelector('[aria-pressed="true"]'), Boolean(current));
 }
 
@@ -621,6 +634,7 @@ async function addItem(name, source, { code, brand, detail, listId = selected, p
 
 function selectList(id) {
   if (id !== selected) {
+    manualScan = undefined;
     scanController?.abort();
     heldCode = undefined;
     steadyFrame.reset();
@@ -785,6 +799,7 @@ function syncPage() {
   const previous = document.body.dataset.page;
   document.body.dataset.page = page;
   $('station-panel').hidden = page === 'lists';
+  updateSwipeTip();
   document.querySelectorAll('.top-nav a').forEach(link => {
     if (link.dataset.page === page) link.setAttribute('aria-current', 'page');
     else link.removeAttribute('aria-current');
@@ -818,18 +833,10 @@ function updateScanner() {
   $('voice-mode').hidden = !settings.voice;
   $('voice-mode').disabled = working;
   $('voice-mode').setAttribute('aria-pressed', Boolean(recognition));
-  const action = $('camera-action');
-  action.disabled = starting;
-  const cameraIcon = stream ? 'focus' : 'camera';
-  const cameraGlyph = action.querySelector('[data-icon]');
-  if (cameraGlyph.dataset.icon !== cameraIcon) {
-    cameraGlyph.dataset.icon = cameraIcon;
-    cameraGlyph.innerHTML = icon(cameraIcon);
-    cameraGlyph.querySelector('svg')?.setAttribute('aria-hidden', 'true');
-  }
-  $('camera-action-label').textContent = starting ? 'Starting…' : stream ? 'Focus & rescan' : cameraSleeping ? 'Wake camera' : 'Start camera';
-  $('barcode-mode').disabled = working;
-  $('barcode-mode').setAttribute('aria-pressed', settings.barcodeOnly);
+  $('camera-action').hidden = Boolean(stream) && !starting;
+  $('camera-action').disabled = starting;
+  $('camera-action-label').textContent = starting ? 'Starting…' : cameraSleeping ? 'Wake camera' : 'Start camera';
+  $('manual-scan-actions').hidden = !stream || starting;
 }
 
 async function setFlashlight(enabled) {
@@ -941,7 +948,7 @@ function stopCamera() {
   cameraRequest += 1;
   starting = false;
   clearTimeout(scanTimer);
-  scanRetry = false;
+  manualScan = undefined;
   scanController?.abort();
   clearTimeout(cameraSleepTimer);
   cameraIdleDeadline = undefined;
@@ -998,10 +1005,10 @@ async function scanFrame() {
       steadyFrame.pause();
       return;
     }
-    const retry = scanRetry;
-    scanRetry = false;
+    const mode = manualScan;
+    manualScan = undefined;
     let restoreFocus;
-    if (retry) {
+    if (mode) {
       hint('Focusing…');
       const track = activeStream.getVideoTracks()[0];
       const modes = track?.getCapabilities?.().focusMode;
@@ -1012,27 +1019,27 @@ async function scanFrame() {
       }
     }
     try {
-      if (!active() || scanRetry) return;
+      if (!active() || manualScan) return;
       drawFrame(video, scanTarget, canvas, 1080);
     } finally {
       if (restoreFocus) void setFocusMode(restoreFocus, 'continuous');
     }
-    const code = await readBarcode(canvas, true);
-    if (!active() || scanRetry) return;
+    const code = mode === 'photo' ? null : await readBarcode(canvas, true);
+    if (!active() || manualScan) return;
     const now = performance.now();
     if (code) {
       lastSeen = now;
-      if (!retry && code === heldCode) return;
+      if (!mode && code === heldCode) return;
       heldCode = code;
       steadyFrame.hold(sampleFrame(canvas, frameSample));
-      await runCapture(scan => scanItem(canvas, listId, { ...scan, code, retry }), active);
+      await runCapture(scan => scanItem(canvas, listId, { ...scan, code, mode }), active);
       if (active()) lastSeen = performance.now();
     } else {
       if (now - lastSeen > 1400) heldCode = undefined;
-      if (!settings.barcodeOnly && (retry || (!heldCode && steadyFrame.observe(sampleFrame(canvas, frameSample), now)))) {
-        if (retry) steadyFrame.hold(sampleFrame(canvas, frameSample));
-        await runCapture(scan => scanItem(canvas, listId, { ...scan, retry }), active);
-      } else if (retry) {
+      if (mode === 'photo' || (!mode && !settings.barcodeOnly && !heldCode && steadyFrame.observe(sampleFrame(canvas, frameSample), now))) {
+        if (mode) steadyFrame.hold(sampleFrame(canvas, frameSample));
+        await runCapture(scan => scanItem(canvas, listId, { ...scan, mode }), active);
+      } else if (mode === 'barcode') {
         hint('No barcode found. Aim at the code and try again.', 2400);
       }
     }
@@ -1076,12 +1083,12 @@ async function imageEvidence(jpeg, signal, useGemini = false) {
   return result;
 }
 
-async function scanItem(image, listId, { code, active, signal, retry }) {
+async function scanItem(image, listId, { code, active, signal, mode }) {
   hint(code ? 'Looking up the barcode…' : 'Checking the label and appearance…');
   const [product, jpeg] = await Promise.all([code ? findProduct(code, signal).catch(() => null) : undefined, jpegFrame(image)]);
   if (!active()) return;
   if (!jpeg) throw new Error('Could not prepare this image.');
-  if (product?.name || settings.barcodeOnly) {
+  if (product?.name || mode === 'barcode' || (settings.barcodeOnly && !mode)) {
     const result = combineScan({ product });
     const description = product?.name ? '' : 'Barcode not found. Enter the item name.';
     hint();
@@ -1096,7 +1103,7 @@ async function scanItem(image, listId, { code, active, signal, retry }) {
   const evidence = await firstLocalMatch(product, readLabel(labelFrame), imageEvidence(jpeg, signal));
   if (!active()) return;
   const mayUseGemini = ['connected', 'managed'].includes(state.gemini)
-    && performance.now() - lastLiveGemini >= liveGeminiInterval;
+    && (mode === 'photo' || performance.now() - lastLiveGemini >= liveGeminiInterval);
   const result = await resolveScan(evidence, mayUseGemini ? async () => {
     lastLiveGemini = performance.now();
     hint('Checking with Gemini…');
@@ -1104,12 +1111,9 @@ async function scanItem(image, listId, { code, active, signal, retry }) {
   } : undefined);
   if (!active()) return;
   const found = result.name || result.suggestions.length;
-  const description = found ? '' : code ? 'Barcode not found' : 'No match';
+  const description = found ? '' : code ? 'Barcode not found' : 'No match. Enter the item name.';
   hint();
-  if (!code && !found) {
-    if (retry) hint('No match yet. Try again or type the item.', 2400);
-    return;
-  }
+  if (!code && !found && mode !== 'photo') return;
   if (found) ding();
   openItem({ ...result, description, code, listId, jpeg, live: true });
 }
@@ -1367,19 +1371,16 @@ $('toggle-chime').addEventListener('click', () => setConfirmationChime(!settings
 flashlightButton.addEventListener('click', () => void setFlashlight(!flashlightOn));
 $('camera-action').addEventListener('click', () => {
   stopVoice();
-  if (!stream) return void startCamera();
-  scanRetry = true;
-  scanController?.abort();
-  scheduleScan(0);
+  void startCamera();
 });
-$('barcode-mode').addEventListener('click', () => {
-  settings.barcodeOnly = !settings.barcodeOnly;
-  if (stream && !settings.barcodeOnly) void prepareLabelReader().catch(() => {});
-  steadyFrame.reset();
-  saveSettings();
-  updateScanner();
-  hint();
-});
+for (const [id, mode] of [['snap-photo', 'photo'], ['scan-barcode', 'barcode']]) {
+  $(id).addEventListener('click', () => {
+    stopVoice();
+    manualScan = mode;
+    scanController?.abort();
+    scheduleScan(0);
+  });
+}
 $('item-dialog').addEventListener('close', () => {
   cancelAutoAdd();
   itemDraft = undefined;
@@ -1423,13 +1424,17 @@ $('ding-feedback').checked = settings.ding;
 $('ding-feedback').addEventListener('change', event => setConfirmationChime(event.currentTarget.checked));
 for (const [id, preference] of Object.entries({
   'voice-input': 'voice', 'spoken-feedback': 'speak', 'keep-awake': 'awake',
-  'flashlight-default': 'flashlight', 'camera-auto': 'autoCamera',
+  'flashlight-default': 'flashlight', 'camera-auto': 'autoCamera', 'auto-barcode-only': 'barcodeOnly',
 })) {
   const control = $(id);
   control.checked = settings[preference];
   control.addEventListener('change', () => {
     settings[preference] = control.checked;
     if (preference === 'voice' && !control.checked) stopVoice();
+    if (preference === 'barcodeOnly') {
+      steadyFrame.reset();
+      if (stream && !settings.barcodeOnly) void prepareLabelReader().catch(() => {});
+    }
     if (preference === 'autoCamera' && control.checked) autoCameraAttempted = false;
     saveSettings();
     updateScanner();

@@ -1,3 +1,9 @@
+# 0.1.20
+
+- Add stores directly with the **+** beside the scan destination. Hide the swipe tip after a few seconds.
+- Use **Photo** or **Barcode** for a manual scan. Automatic scanning continues while the camera is on.
+- Move the flashlight onto the preview and put the automatic barcode-only option in Settings.
+
 # 0.1.19
 
 - Center the active store in a swipeable selector and move scanner controls below the preview. Show logos for recognized retailers.

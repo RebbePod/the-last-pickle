@@ -113,7 +113,11 @@ h1, h2, h3, p { margin: 0; }
   border-radius: 10px;
   background: #101a16e8;
   font-size: 11px;
+  pointer-events: none;
 }
+#scan-add-store { position: absolute; inset: 1px 0 auto auto; width: 44px; height: 44px; }
+#scan-stores { margin-inline: 46px; }
+#flashlight { position: absolute; inset: max(92px, calc(env(safe-area-inset-top) + 87px)) max(14px, env(safe-area-inset-right)) auto auto; }
 @media (prefers-reduced-motion: reduce) {
   #scan-stores button { transition: none; }
 }
@@ -132,6 +136,10 @@ h1, h2, h3, p { margin: 0; }
 .scanner-bottom p { min-height: 1.4em; margin: 0 auto 14px; max-width: 28ch; color: var(--capture-ink); font-size: 14px; line-height: 1.4; }
 .capture-controls { display: flex; justify-content: center; gap: 6px; max-width: 390px; margin: 8px auto 0; }
 .capture-controls .scanner-icon { width: 42px; height: 44px; }
+#manual-scan-actions { display: flex; justify-content: center; gap: 8px; }
+#manual-scan-actions .camera-action { min-width: 108px; }
+#scan-barcode { background: var(--capture-bg); color: var(--capture-ink); border: 1px solid var(--capture-line); }
+#scan-barcode:hover { background: var(--wash); }
 .camera-action { display: inline-flex; justify-content: center; align-items: center; gap: 7px; min-height: 48px; min-width: 118px; padding: 7px 13px; color: #15251c; background: var(--frame); border-radius: 999px; font-size: 13px; font-weight: 760; }
 .camera-action:hover { background: #dcffa6; }
 .camera-action:focus-visible, .scanner-icon:focus-visible { outline-color: var(--frame); }

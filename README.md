@@ -2,10 +2,10 @@
 
 The Last Pickle is a phone-first restock station for one household. Open it on a phone mounted with its rear camera pointing down, choose a list, and start the camera.
 
-- While the camera is on, scanning runs automatically. It checks for a barcode first, then uses printed text and appearance to identify items held steady in the frame. The review shows a photo from the camera. Select **Barcode only** to use barcode lookup and skip label and image recognition. Confirming a name for an unknown barcode teaches the app that match.
+- While the camera is on, scanning runs automatically. It checks for a barcode first, then uses printed text and appearance to identify items held steady in the frame. The review shows a photo from the camera. Enable **Automatic barcode only** in Settings to limit automatic scans to barcode lookup. Confirming a name for an unknown barcode teaches the app that match.
 - Review uncertain scans, edit the name or destination, and add or reject the suggestion. **Undo** is available after adding. A short chime is on by default. Voice entry and spoken confirmations are separate opt-ins.
 - Slide the store names at the top or swipe across the camera to switch the scan destination. Recognized retailers show their site icon.
-- Tap **Focus & rescan** to retry the live scan. Named scans use a five-second auto-add delay by default, which you can change in Settings.
+- Tap **Photo** to identify the current camera frame by its label and appearance, or tap **Barcode** for a barcode lookup. Use **+** beside the store names to add a store. Named scans use a five-second auto-add delay by default, which you can change in Settings.
 - After two minutes without interaction or a scan, the camera sleeps and lets your phone screen turn off. Tap **Wake camera** to resume scanning.
 - Open **Settings → Stores** to create, rename, or remove a store. Choose the destination when you review an item.
 
