@@ -33,18 +33,20 @@
             <p id="scan-store-hint" hidden>Swipe to switch stores</p>
           </div>
           <div class="scan-target" aria-hidden="true"><i></i><i></i><i></i><i></i><span></span></div>
-          <button type="button" class="scanner-icon" id="flashlight" aria-label="Flashlight" aria-pressed="false" title="Flashlight" data-icon="flashlight" hidden></button>
+          <div class="preview-controls">
+            <button type="button" class="scanner-icon" id="flashlight" aria-label="Flashlight" aria-pressed="false" title="Flashlight" data-icon="flashlight" hidden></button>
+            <button type="button" class="scanner-icon" id="toggle-chime" aria-label="Confirmation chime" aria-pressed="true" title="Mute confirmation chime" data-icon="volume-2"></button>
+          </div>
           <div class="scanner-bottom">
             <p id="scan-hint" aria-live="polite"></p>
+            <div class="capture-controls">
+              <button type="button" class="scanner-icon" id="type-item" aria-label="Type item" title="Type item" data-icon="keyboard"></button>
+              <button type="button" class="scanner-icon" id="voice-mode" aria-label="Voice entry" title="Voice entry" aria-pressed="false" data-icon="mic" hidden></button>
+            </div>
             <button type="button" id="camera-action" class="camera-action"><span data-icon="camera"></span><span id="camera-action-label">Start camera</span></button>
             <div id="manual-scan-actions" hidden>
               <button type="button" id="snap-photo" class="camera-action"><span data-icon="camera"></span>Photo</button>
               <button type="button" id="scan-barcode" class="camera-action"><span data-icon="barcode"></span>Barcode</button>
-            </div>
-            <div class="capture-controls">
-              <button type="button" class="scanner-icon" id="toggle-chime" aria-label="Confirmation chime" aria-pressed="true" title="Mute confirmation chime" data-icon="volume-2"></button>
-              <button type="button" class="scanner-icon" id="type-item" aria-label="Type item" title="Type item" data-icon="keyboard"></button>
-              <button type="button" class="scanner-icon" id="voice-mode" aria-label="Voice entry" title="Voice entry" aria-pressed="false" data-icon="mic" hidden></button>
             </div>
           </div>
         </div>

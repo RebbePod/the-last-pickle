@@ -1,3 +1,9 @@
+# 0.1.22
+
+- Widen the swipeable store strip and move the add-store button out of it.
+- Group sound with the flashlight, put manual entry on the right, and lower the scan buttons. Keep the icon buttons circular.
+- Pull prebuilt Home Assistant images for amd64 and arm64.
+
 # 0.1.21
 
 - Use Home Assistant sign-in for the add-on and retry automatically while its Ingress session renews.
