@@ -1,3 +1,7 @@
+# 0.1.32
+
+- Tap the version in Settings to reveal developer diagnostics, recent app activity, and controls to clear the saved barcode catalog or Walmart links.
+
 # 0.1.31
 
 - Search Walmart by brand and product name, and remember detected brands across syncs and restarts.

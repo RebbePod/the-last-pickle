@@ -183,7 +183,7 @@
         <div class="dialog-heading">
           <div class="settings-identity">
             <img src="/app-icon.png" alt="" width="48" height="48">
-            <div><h2 id="settings-title">Settings</h2><p id="app-version"></p></div>
+            <div><h2 id="settings-title">Settings</h2><button id="app-version" class="version-button" type="button" title="Open Developer tools"></button></div>
           </div>
           <button type="button" data-close aria-label="Close settings" data-icon="x"></button>
         </div>
@@ -193,6 +193,7 @@
           <button type="button" id="settings-stores-tab" role="tab" aria-selected="false" aria-controls="settings-stores" tabindex="-1"><span data-icon="store"></span>Stores</button>
           <button type="button" id="settings-sync-tab" role="tab" aria-selected="false" aria-controls="settings-sync" tabindex="-1"><span data-icon="refresh-cw"></span>Connect</button>
           <button type="button" id="settings-theme-tab" role="tab" aria-selected="false" aria-controls="settings-theme" tabindex="-1"><span data-icon="palette"></span>Theme</button>
+          <button type="button" id="settings-developer-tab" role="tab" aria-selected="false" aria-controls="settings-developer" tabindex="-1" hidden>Developer</button>
         </div>
       </header>
       <section id="settings-scan" class="settings-panel" role="tabpanel" aria-labelledby="settings-scan-tab">
@@ -292,6 +293,34 @@
             <input type="checkbox" id="flip-display">
           </label>
         </section>
+      </section>
+      <section id="settings-developer" class="settings-panel" role="tabpanel" aria-labelledby="settings-developer-tab" hidden>
+        <section class="settings-section developer-section">
+          <div class="developer-heading"><h3>Diagnostics</h3><button id="developer-refresh" class="secondary-button" type="button">Refresh</button></div>
+          <dl id="developer-diagnostics"></dl>
+          <p id="developer-status" class="field-hint" role="status"></p>
+        </section>
+        <section class="settings-section developer-section">
+          <h3>Recent app activity</h3>
+          <p class="field-hint">Activity since the app started. Supervisor logs are in Home Assistant.</p>
+          <ol id="developer-activity"></ol>
+        </section>
+        <details class="settings-section developer-section">
+          <summary>Clear saved data</summary>
+          <p class="field-hint">Clearing the barcode catalog, Walmart links, or app activity leaves shopping lists and connections intact.</p>
+          <form id="developer-clear">
+            <label class="field-label" for="developer-target">Data to clear</label>
+            <select id="developer-target">
+              <option value="barcodes">Saved barcode catalog</option>
+              <option value="walmart">Saved Walmart product links</option>
+              <option value="activity">Recent app activity</option>
+            </select>
+            <label class="field-label" for="developer-confirm">Type CLEAR to confirm</label>
+            <input id="developer-confirm" autocomplete="off" required pattern="CLEAR">
+            <button class="secondary-button" type="submit">Clear selected data</button>
+            <p id="developer-clear-status" class="field-hint" role="status"></p>
+          </form>
+        </details>
       </section>
     </div>
   </dialog>

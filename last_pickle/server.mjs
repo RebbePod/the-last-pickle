@@ -15,6 +15,7 @@ import { createPhotoRecognizer } from './server/photo-recognition.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
 const publicPath = resolve(root, 'dist');
+const { version } = JSON.parse(await readFile(resolve(root, 'package.json'), 'utf8'));
 const demo = process.argv.includes('--demo');
 const dataFile = resolve(process.env.PANTRY_DATA_FILE || resolve(root, 'data', demo ? 'preview.json' : 'household.json'));
 const host = process.env.HOST || (demo ? '0.0.0.0' : '127.0.0.1');
@@ -131,6 +132,56 @@ async function lookup(code) {
   if (productCache.size >= 250) productCache.delete(productCache.keys().next().value);
   productCache.set(code, output);
   return output;
+}
+
+const activity = [];
+const activityRoutes = new Map([
+  ['/api/recognize', 'Photo recognition'],
+  ['/api/lists/refresh', 'List refresh'],
+  ['/api/home-assistant', 'Home Assistant setup'],
+  ['/api/gemini', 'Gemini setup'],
+]);
+function recordActivity(message) {
+  activity.push({ at: new Date().toISOString(), message });
+  if (activity.length > 80) activity.shift();
+}
+recordActivity('The Last Pickle started.');
+
+function diagnostics() {
+  const { lists, catalog, walmartMatches, haQueue, haErrors, sharedEntity, haBindings } = store.state;
+  return {
+    version,
+    uptime: Math.floor(process.uptime()),
+    homeAssistant: !homeAssistant ? 'Unavailable' : sharedEntity ? 'Shared checklist'
+      : Object.keys(haBindings).length ? 'Separate lists' : 'No lists connected',
+    gemini: environmentGeminiKey || websiteGeminiKey ? 'Connected' : 'Off',
+    stores: lists.length,
+    items: visibleItems(store.state).length,
+    barcodes: Object.keys(catalog).length,
+    walmartMatches: Object.keys(walmartMatches || {}).length,
+    pending: haQueue.length,
+    syncFailures: haQueue.filter(job => job.error).length + Object.keys(haErrors).length,
+    activity: [...activity].reverse(),
+  };
+}
+
+async function clearDeveloperData(request, response) {
+  const { target, confirmation } = await readJson(request);
+  if (!['barcodes', 'walmart', 'activity'].includes(target) || confirmation !== 'CLEAR') {
+    throw statusError(400, 'Choose what to clear and type CLEAR to confirm.');
+  }
+  if (target === 'activity') {
+    activity.length = 0;
+  } else {
+    await mutate(next => {
+      if (target === 'barcodes') next.catalog = {};
+      else next.walmartMatches = {};
+      return {};
+    });
+    if (target === 'barcodes') productCache.clear();
+    recordActivity(target === 'barcodes' ? 'Saved barcode catalog cleared.' : 'Saved Walmart links cleared.');
+  }
+  respond(response, 200, { diagnostics: diagnostics(), state: publicState() });
 }
 
 const syncingLists = new Map();
@@ -311,17 +362,23 @@ async function syncHomeAssistantList(client, listId, entity, job, forceRefresh) 
       }
       return { changed: changed || errorChanged || Boolean(job) || queuedHeadings };
     });
-    if (job) refreshAfterChange.add(listId);
+    if (job) {
+      refreshAfterChange.add(listId);
+      recordActivity('Home Assistant write confirmed.');
+    }
+    if (refreshError) recordActivity('Home Assistant refresh failed.');
     return refreshError;
   } catch (error) {
     await mutate(next => {
       if (!job) {
         const changed = next.haErrors[listId] !== error.message;
         next.haErrors[listId] = error.message;
+        if (changed) recordActivity('Home Assistant list sync failed.');
         return { changed };
       }
       const pending = next.haQueue.find(entry => entry.id === job.id);
       if (!pending) return { changed: false };
+      recordActivity('Home Assistant write failed. A retry was queued.');
       pending.attempts = (pending.attempts || 0) + 1;
       pending.error = error.message;
       pending.readyAt = Date.now() + Math.min(300_000, 30_000 * pending.attempts);
@@ -716,6 +773,16 @@ const server = createServer(async (request, response) => {
       const token = /(?:^|;\s*)pantry_session=([a-f0-9]{64})(?:;|$)/.exec(request.headers.cookie || '')?.[1];
       if (accessKey && (!token || !matches(token, sessionToken))) {
         return respond(response, 401, { error: 'Enter your household access key.', code: 'household_key_required' });
+      }
+      const activityRoute = activityRoutes.get(path)
+        || (/^\/api\/products\/\d{8,14}$/.test(path) ? 'Barcode lookup' : '');
+      if (activityRoute) response.once('finish', () => {
+        recordActivity(`${activityRoute} · HTTP ${response.statusCode}`);
+      });
+      if (path === '/api/developer' && request.method === 'GET') return respond(response, 200, diagnostics());
+      if (path === '/api/developer/clear' && request.method === 'POST') {
+        if (!webSetupAllowed) throw statusError(403, 'Enable household access protection to clear saved data from Settings.');
+        return await clearDeveloperData(request, response);
       }
       if (path === '/api/state' && request.method === 'GET') return respond(response, 200, publicState());
       if (path === '/api/preferences' && request.method === 'PATCH') return await updatePreferences(request, response);

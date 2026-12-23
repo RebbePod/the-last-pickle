@@ -482,3 +482,21 @@ dialog > form > .primary-button { width: 100%; margin-top: 13px; }
 .walmart-cart-row summary { width: fit-content; cursor: pointer; padding-block: 6px; }
 .walmart-cart-row form { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; margin-block: 4px; }
 .walmart-cart-row form .field-hint { grid-column: 1 / -1; }
+
+.version-button { padding: 2px 0; color: var(--muted); font-size: 12px; }
+.version-button:hover { text-decoration: underline; }
+.settings-tabs:has(#settings-developer-tab:not([hidden])) { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+.developer-section { padding-block: 10px; }
+.developer-section h3 { margin: 0; }
+.developer-heading { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+#developer-diagnostics { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px 12px; font-size: 14px; }
+#developer-diagnostics dd { margin: 0; text-align: end; }
+#developer-activity { max-height: 16rem; overflow: auto; padding-inline-start: 24px; font-size: 13px; }
+#developer-activity li + li { margin-top: 6px; }
+.developer-section summary { cursor: pointer; font-weight: 700; }
+#developer-clear select { width: 100%; }
+#developer-clear button { margin-top: 10px; }
+@media (max-width: 440px) {
+  .settings-tabs:has(#settings-developer-tab:not([hidden])) { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  #settings-developer-tab { grid-column: 1 / -1; min-height: 30px; }
+}

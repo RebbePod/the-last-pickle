@@ -154,3 +154,45 @@ test('a barcode scan saves the raw code even when no item is added', async () =>
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+test('developer diagnostics omit private values and clearing saved data preserves shopping items', async () => {
+  await mkdir('data', { recursive: true });
+  const directory = await mkdtemp(join('data', 'test-developer-'));
+  let household;
+  try {
+    household = await startHousehold(join(directory, 'household.json'), { demo: true });
+    assert.equal((await fetch(household.base + '/api/developer')).status, 401);
+    const phone = await household.signIn();
+    const call = async (path, method, body) => {
+      const response = await phone(path, { method, body });
+      assert.equal(response.status, 200);
+      return response.json();
+    };
+    const { list } = await call('/api/lists', 'POST', { name: 'Walmart', logo: null });
+    const code = '012345678905';
+    const name = 'Private test item';
+    await call(`/api/products/${code}`, 'POST');
+    const { item } = await call('/api/items', 'POST', { name, code, listId: list.id });
+    await call('/api/walmart/match', 'PUT', { itemId: item.id, url: 'https://www.walmart.com/ip/98765' });
+    const diagnostics = await call('/api/developer');
+    assert.equal(diagnostics.barcodes, 1);
+    assert.equal(diagnostics.walmartMatches, 1);
+    assert.ok(diagnostics.activity.some(event => event.message === 'Barcode lookup · HTTP 200'));
+    for (const value of [name, code, item.id, '98765', accessKey]) {
+      assert.ok(!JSON.stringify(diagnostics).includes(value));
+    }
+    const clear = body => phone('/api/developer/clear', { method: 'POST', body });
+    assert.equal((await clear({ target: 'barcodes' })).status, 400);
+    const { diagnostics: after, state } = await call('/api/developer/clear', 'POST', { target: 'barcodes', confirmation: 'CLEAR' });
+    assert.equal(after.barcodes, 0);
+    assert.equal(after.walmartMatches, 1);
+    assert.equal(state.items.find(entry => entry.id === item.id).code, code);
+    const cleared = await call('/api/developer/clear', 'POST', { target: 'walmart', confirmation: 'CLEAR' });
+    assert.equal(cleared.diagnostics.walmartMatches, 0);
+    assert.equal(cleared.state.items.find(entry => entry.id === item.id).name, name);
+    assert.deepEqual((await call('/api/developer/clear', 'POST', { target: 'activity', confirmation: 'CLEAR' })).diagnostics.activity, []);
+  } finally {
+    await household?.stop();
+    await rm(directory, { recursive: true, force: true });
+  }
+});

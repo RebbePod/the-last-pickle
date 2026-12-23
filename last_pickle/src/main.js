@@ -1680,6 +1680,64 @@ $('item-dialog').addEventListener('close', () => {
 window.visualViewport?.addEventListener('resize', positionEntryDialogs);
 window.visualViewport?.addEventListener('scroll', positionEntryDialogs);
 new ResizeObserver(layoutCountdownRing).observe($('auto-add-ring'));
+function renderDeveloper(data) {
+  const fields = [
+    ['Version', data.version], ['Uptime', `${data.uptime}s`], ['Home Assistant', data.homeAssistant],
+    ['Gemini', data.gemini], ['Stores', data.stores], ['Items', data.items], ['Saved barcodes', data.barcodes],
+    ['Walmart links', data.walmartMatches], ['Pending sync changes', data.pending], ['Sync failures', data.syncFailures],
+  ];
+  $('developer-diagnostics').replaceChildren(...fields.flatMap(([label, value]) => {
+    const term = document.createElement('dt');
+    term.textContent = label;
+    const detail = document.createElement('dd');
+    detail.textContent = value;
+    return [term, detail];
+  }));
+  $('developer-activity').replaceChildren(...data.activity.map(({ at, message }) => {
+    const entry = document.createElement('li');
+    entry.textContent = `${new Date(at).toLocaleTimeString()} · ${message}`;
+    return entry;
+  }));
+  $('developer-status').textContent = data.activity.length ? '' : 'No recent activity.';
+}
+
+async function refreshDeveloper() {
+  await submitWith($('developer-refresh'), async () => {
+    try {
+      $('developer-status').textContent = 'Loading…';
+      renderDeveloper(await request('/api/developer'));
+    } catch (error) {
+      $('developer-status').textContent = error.message;
+    }
+  });
+}
+
+$('developer-refresh').addEventListener('click', refreshDeveloper);
+$('developer-clear').addEventListener('submit', event => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  void submitWith(form.querySelector('button'), async () => {
+    const status = $('developer-clear-status');
+    try {
+      const data = await request('/api/developer/clear', { method: 'POST', body: {
+        target: $('developer-target').value, confirmation: $('developer-confirm').value,
+      } });
+      applyState(data.state);
+      renderDeveloper(data.diagnostics);
+      form.reset();
+      status.textContent = 'Selected data cleared.';
+    } catch (error) {
+      status.textContent = error.message;
+    }
+  });
+});
+$('app-version').addEventListener('click', () => {
+  const tab = $('settings-developer-tab');
+  tab.hidden = false;
+  selectSettingsTab(tab);
+  tab.focus();
+});
+
 const settingsTabs = [...document.querySelectorAll('.settings-tabs [role="tab"]')];
 function selectSettingsTab(tab) {
   for (const option of settingsTabs) {
@@ -1689,20 +1747,23 @@ function selectSettingsTab(tab) {
     $(option.getAttribute('aria-controls')).hidden = !active;
   }
   $('settings-dialog').scrollTop = 0;
+  if (tab.id === 'settings-developer-tab') void refreshDeveloper();
 }
 
-for (const [index, tab] of settingsTabs.entries()) {
+for (const tab of settingsTabs) {
   tab.addEventListener('click', () => selectSettingsTab(tab));
   tab.addEventListener('keydown', event => {
+    const visibleTabs = settingsTabs.filter(option => !option.hidden);
+    const index = visibleTabs.indexOf(tab);
     const next = {
-      ArrowLeft: (index + settingsTabs.length - 1) % settingsTabs.length,
-      ArrowRight: (index + 1) % settingsTabs.length,
-      Home: 0, End: settingsTabs.length - 1,
+      ArrowLeft: (index + visibleTabs.length - 1) % visibleTabs.length,
+      ArrowRight: (index + 1) % visibleTabs.length,
+      Home: 0, End: visibleTabs.length - 1,
     }[event.key];
     if (typeof next !== 'number') return;
     event.preventDefault();
-    selectSettingsTab(settingsTabs[next]);
-    settingsTabs[next].focus();
+    selectSettingsTab(visibleTabs[next]);
+    visibleTabs[next].focus();
   });
 }
 
@@ -1720,6 +1781,12 @@ $('open-settings').addEventListener('click', () => {
   $('settings-dialog').showModal();
 });
 $('settings-dialog').addEventListener('close', () => {
+  const developerTab = $('settings-developer-tab');
+  if (developerTab.getAttribute('aria-selected') === 'true') selectSettingsTab($('settings-scan-tab'));
+  developerTab.hidden = true;
+  $('developer-clear').reset();
+  $('developer-clear').closest('details').open = false;
+  $('developer-clear-status').textContent = '';
   $('gemini-key').value = '';
   $('home-assistant-token').value = '';
   maybeStartCamera();
