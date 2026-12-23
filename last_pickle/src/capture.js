@@ -3,7 +3,7 @@ import { appUrl } from './paths.js';
 const barcodePattern = /^\d{8,14}$/;
 
 let readerPromise;
-async function getReader() {
+export function prepareBarcodeReader() {
   readerPromise ??= Promise.all([import('@zxing/browser'), import('@zxing/library')]).then(([browser, library]) => {
     const formats = [library.BarcodeFormat.EAN_8, library.BarcodeFormat.EAN_13, library.BarcodeFormat.UPC_A,
       library.BarcodeFormat.UPC_E, library.BarcodeFormat.ITF, library.BarcodeFormat.CODE_128];
@@ -29,7 +29,7 @@ export async function readBarcode(canvas, tryRotation = false) {
 }
 
 async function decodeBarcode(canvas) {
-  const reader = await getReader();
+  const reader = await prepareBarcodeReader();
   try {
     const result = reader.decodeFromCanvas(canvas);
     const code = result.getText().trim();
@@ -54,7 +54,18 @@ export function prepareLabelReader() {
   return ocrPromise;
 }
 
+let readingLabel = false;
 export async function readLabel(canvas) {
+  if (readingLabel) return null;
+  readingLabel = true;
+  try {
+    return await recognizeLabel(canvas);
+  } finally {
+    readingLabel = false;
+  }
+}
+
+async function recognizeLabel(canvas) {
   const worker = await prepareLabelReader();
   const { data } = await worker.recognize(canvas, {}, { blocks: true, text: true });
   const lines = (data.blocks || []).flatMap(block => block.paragraphs.flatMap(paragraph => paragraph.lines))

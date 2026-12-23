@@ -61,3 +61,13 @@ test('a failed Gemini request leaves local suggestions and can be retried', asyn
   assert.equal((await recognize(jpeg, 'key')).google.name, 'Apple');
   assert.equal(requests, 2);
 });
+
+test('a Gemini match returns without running local image recognition', async () => {
+  let localCalls = 0;
+  const recognize = createPhotoRecognizer({
+    local: async () => { localCalls++; },
+    google: async () => ({ name: 'Milk', certainty: 'clear' }),
+  });
+  assert.equal((await recognize(Buffer.from([1, 2, 3]), 'key')).google.name, 'Milk');
+  assert.equal(localCalls, 0);
+});

@@ -1,32 +1,34 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { combineScan, firstLocalMatch, resolveScan } from '../src/scan-rules.js';
+import { combineScan, firstRecognitionMatch } from '../src/scan-rules.js';
 import { geminiPhoto } from '../gemini.mjs';
 
 test('local recognition can show a name while the other recognizer is still running', async () => {
   const pending = new Promise(() => {});
   const label = { lines: [{ text: 'Rolled oats', confidence: 95 }] };
   const photo = { preferred: 'Carrot' };
-  assert.equal(combineScan(await firstLocalMatch(undefined, Promise.resolve(label), pending)).name, 'Rolled oats');
-  assert.equal(combineScan(await firstLocalMatch(undefined, pending, Promise.resolve(photo))).name, 'Carrot');
+  assert.equal((await firstRecognitionMatch(undefined, Promise.resolve(label), pending)).name, 'Rolled oats');
+  assert.equal((await firstRecognitionMatch(undefined, pending, Promise.resolve(photo))).name, 'Carrot');
   const suggestions = { suggestions: ['Apple'] };
-  const fallback = await firstLocalMatch(undefined, Promise.reject(new Error('OCR unavailable')), Promise.resolve(suggestions));
-  assert.deepEqual(combineScan(fallback).suggestions, ['Apple']);
+  const fallback = await firstRecognitionMatch(undefined, Promise.reject(new Error('OCR unavailable')), Promise.resolve(suggestions));
+  assert.deepEqual(fallback.suggestions, ['Apple']);
 });
 
-test('Gemini runs only when local recognition cannot name the item', async () => {
-  const evidence = { photo: { suggestions: ['Apple'] } };
-  let calls = 0;
-  const ask = async () => {
-    calls++;
-    return { google: { name: 'Green apple', certainty: 'clear' } };
-  };
-  const local = await resolveScan({ ...evidence, photo: { preferred: 'Apple' } }, ask);
-  assert.equal(local.name, 'Apple');
-  assert.equal(calls, 0);
-  assert.equal((await resolveScan(evidence, ask)).name, 'Green apple');
-  assert.equal(calls, 1);
-  assert.deepEqual((await resolveScan(evidence, async () => null)).suggestions, ['Apple']);
+test('Gemini can return a suggestion while label recognition is still running', async () => {
+  const pending = new Promise(() => {});
+  const photo = { google: { name: 'Green apple', certainty: 'uncertain' } };
+  const result = await firstRecognitionMatch(undefined, pending, Promise.resolve(photo));
+  assert.deepEqual(result.suggestions, ['Green apple']);
+  assert.equal(result.name, '');
+});
+
+test('recognition can return available suggestions when a recognizer stalls', async () => {
+  const controller = new AbortController();
+  const pending = new Promise(() => {});
+  const recognition = firstRecognitionMatch(undefined, pending, Promise.resolve({ suggestions: ['Apple'] }), controller.signal);
+  await new Promise(resolve => setImmediate(resolve));
+  controller.abort();
+  assert.deepEqual((await recognition).suggestions, ['Apple']);
 });
 
 test('barcode product and explicit brand take priority over OCR and appearance', () => {

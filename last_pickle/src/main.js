@@ -1,8 +1,8 @@
 import '@fontsource-variable/bricolage-grotesque';
 import '@fontsource-variable/inter';
 import './style.css';
-import { drawFrame, jpegFrame, prepareLabelReader, readBarcode, readLabel, spokenName } from './capture.js';
-import { combineScan, firstLocalMatch, resolveScan } from './scan-rules.js';
+import { drawFrame, jpegFrame, prepareBarcodeReader, prepareLabelReader, readBarcode, readLabel, spokenName } from './capture.js';
+import { combineScan, firstRecognitionMatch } from './scan-rules.js';
 import { appUrl } from './paths.js';
 import { version } from '../package.json';
 import { createSteadyFrameDetector, hasSharpDetail, sampleFrame } from './steady-frame.js';
@@ -115,8 +115,6 @@ let scanController;
 let scanningFrame = false;
 let heldCode;
 let lastSeen = 0;
-let lastLiveGemini = -Infinity;
-const liveGeminiInterval = 12_000;
 
 function cachePreferences() {
   try {
@@ -1031,6 +1029,7 @@ async function startCamera() {
   const requestId = ++cameraRequest;
   starting = true;
   updateScanner();
+  void prepareBarcodeReader().catch(() => {});
   try {
     const media = await navigator.mediaDevices.getUserMedia({
       audio: false,
@@ -1199,14 +1198,15 @@ async function scanFrame() {
 }
 
 async function findProduct(code, signal) {
-  const local = await request(`/api/products/${code}`, { signal }).catch(error => {
+  const deadline = AbortSignal.any([signal, AbortSignal.timeout(2200)]);
+  const local = await request(`/api/products/${code}`, { signal: deadline }).catch(error => {
     if (error.status !== 502) throw error;
     return { lookupInBrowser: true };
   });
   if (!local.lookupInBrowser) return local;
   const response = await fetch(
     `https://world.openfoodfacts.org/api/v2/product/${code}?fields=product_name,product_name_en,brands`,
-    { signal: AbortSignal.any([signal, AbortSignal.timeout(4800)]), credentials: 'omit', referrerPolicy: 'no-referrer' },
+    { signal: deadline, credentials: 'omit', referrerPolicy: 'no-referrer' },
   );
   if (response.status === 404) return { name: null };
   if (!response.ok) throw new Error('Product lookup is unavailable.');
@@ -1215,10 +1215,10 @@ async function findProduct(code, signal) {
 }
 
 
-async function imageEvidence(jpeg, signal, useGemini = false) {
+async function imageEvidence(jpeg, signal, useGemini) {
   const response = await fetch(appUrl(useGemini ? 'api/recognize?gemini=1' : 'api/recognize'), {
     method: 'POST', headers: { 'Content-Type': 'image/jpeg' }, body: jpeg,
-    signal: AbortSignal.any([signal, AbortSignal.timeout(30000)]),
+    signal,
   });
   const result = await response.json().catch(() => ({}));
   handleApiUnauthorized(response, result);
@@ -1227,7 +1227,9 @@ async function imageEvidence(jpeg, signal, useGemini = false) {
 }
 
 async function scanItem(image, listId, { code, active, signal, mode }) {
-  hint(code ? 'Looking up the barcode…' : 'Checking the label and appearance…');
+  const useGemini = ['connected', 'managed'].includes(state.gemini);
+  const checking = useGemini ? 'Checking with Gemini…' : 'Checking the label and appearance…';
+  hint(code ? 'Looking up the barcode…' : checking);
   const [product, jpeg] = await Promise.all([code ? findProduct(code, signal).catch(() => null) : undefined, jpegFrame(image)]);
   if (!active()) return;
   if (!jpeg) throw new Error('Could not prepare this image.');
@@ -1240,19 +1242,12 @@ async function scanItem(image, listId, { code, active, signal, mode }) {
     return;
   }
 
-  hint('Checking the label and appearance…');
+  hint(checking);
+  const deadline = AbortSignal.any([signal, AbortSignal.timeout(useGemini ? 12_000 : 4000)]);
+  const photo = imageEvidence(jpeg, deadline, useGemini);
   const labelFrame = image.cloneNode();
   labelFrame.getContext('2d').drawImage(image, 0, 0);
-  const evidence = await firstLocalMatch(product, readLabel(labelFrame), imageEvidence(jpeg, signal));
-  if (!active()) return;
-  const mayUseGemini = ['connected', 'managed'].includes(state.gemini)
-    && (mode === 'photo' || performance.now() - lastLiveGemini >= liveGeminiInterval);
-  const result = await resolveScan(evidence, mayUseGemini ? async () => {
-    if (!active()) return null;
-    lastLiveGemini = performance.now();
-    hint('Checking with Gemini…');
-    return imageEvidence(jpeg, signal, true).catch(() => null);
-  } : undefined);
+  const result = await firstRecognitionMatch(product, readLabel(labelFrame), photo, deadline);
   if (!active()) return;
   const found = result.name || result.suggestions.length;
   const description = found ? '' : code ? 'Barcode not found' : 'No match. Enter the item name.';

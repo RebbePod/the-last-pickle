@@ -1,3 +1,8 @@
+# 0.1.29
+
+- Send sharp, steady photos to Gemini immediately when no barcode is found, and show recognition results as they arrive.
+- Shorten barcode lookup delays and fall back to photo recognition when a product lookup stalls.
+
 # 0.1.28
 
 - Give the microphone its own colors and let voice entry take over while a scan is checking with Gemini.

@@ -27,24 +27,22 @@ export function combineScan({ product, ocr, photo }) {
   };
 }
 
-export function firstLocalMatch(product, labelResult, photoResult) {
+export function firstRecognitionMatch(product, labelResult, photoResult, signal) {
   return new Promise(resolve => {
     const evidence = { product };
     let pending = 2;
+    const finish = () => {
+      signal?.removeEventListener('abort', finish);
+      resolve(combineScan(evidence));
+    };
+    signal?.addEventListener('abort', finish, { once: true });
+    if (signal?.aborted) finish();
     for (const [key, task] of [['ocr', labelResult], ['photo', photoResult]]) {
       Promise.resolve(task).catch(() => null).then(value => {
         evidence[key] = value;
         pending -= 1;
-        if (combineScan(evidence).name || pending === 0) resolve({ ...evidence });
+        if (combineScan(evidence).name || evidence.photo?.google?.name || pending === 0) finish();
       });
     }
   });
-}
-
-export async function resolveScan(evidence, askGemini) {
-  const local = combineScan(evidence);
-  if (local.name || !askGemini) return local;
-  const cloud = await askGemini();
-  if (!cloud?.google?.name) return local;
-  return combineScan({ ...evidence, photo: { ...evidence.photo, google: cloud.google } });
 }
