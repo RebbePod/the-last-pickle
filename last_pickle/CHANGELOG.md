@@ -1,3 +1,9 @@
+# 0.1.28
+
+- Give the microphone its own colors and let voice entry take over while a scan is checking with Gemini.
+- Sync empty stores as headings in the shared Google Keep checklist.
+- Move the Add store button to the right end of the camera store strip.
+
 # 0.1.27
 
 - Look up logos for new stores through Wikidata. In Edit store, upload a logo, choose the default icon, or switch back to automatic lookup.

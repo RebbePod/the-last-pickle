@@ -152,6 +152,7 @@ export async function sendToSharedChecklist(job, client, storeName, recordBaseli
     parent = heading();
     if (!parent) throw new Error('Home Assistant has not confirmed the store heading yet.');
   }
+  if (job.type === 'create-store') return { snapshot };
   const matches = () => sameTitle(snapshot.items, name);
   const children = () => snapshot.children[parent] || [];
   const existing = matches().find(item => children().includes(item.uid)

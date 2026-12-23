@@ -342,6 +342,8 @@ test('shared checklist restores discovered stores, syncs both ways, and retains 
     assert.deepEqual(connected.items.map(item => [item.listId, item.name, item.checked]), [
       ['groceries', 'Milk', false], ['groceries', 'Eggs', false], [costco, 'Milk', true],
     ]);
+    await until(state => !state.homeAssistant.pending && state.lists.find(list => list.id === 'groceries').canDeleteFromKeep);
+    const groceriesHeading = items.find(item => item.summary === 'Groceries').uid;
     keepEdit = () => {
       items.push({ uid: 'pantry-heading', summary: 'Pantry', status: open }, { uid: 'pantry-rice', summary: 'Rice', status: open });
       children['pantry-heading'] = ['pantry-rice'];
@@ -374,10 +376,12 @@ test('shared checklist restores discovered stores, syncs both ways, and retains 
     assert.match(synced.refreshError, /HTTP 500/);
     assert.equal(synced.homeAssistant.pending, 0);
     assert.equal(synced.items.find(item => item.id === added.item.id).listId, costco);
-    assert.deepEqual(children.heading, ['costco-milk', 'new-1']);
+    const eggsUid = children.heading.find(uid => uid !== 'costco-milk');
+    assert.ok(eggsUid);
+    assert.deepEqual(children.heading, ['costco-milk', eggsUid]);
     assert.equal(items.filter(item => item.summary === 'Eggs').length, 2);
 
-    keepEdit = () => { items.find(item => item.uid === 'new-1').summary = 'Brown eggs'; };
+    keepEdit = () => { items.find(item => item.uid === eggsUid).summary = 'Brown eggs'; };
     const refreshesBefore = refreshes;
     await app.stop();
     app = undefined;
@@ -387,19 +391,19 @@ test('shared checklist restores discovered stores, syncs both ways, and retains 
     const beforeCheckOff = refreshes;
     await api('/api/items/' + added.item.id, 'PATCH', { checked: true });
     await until(state => state.homeAssistant.pending === 0 && refreshes > beforeCheckOff);
-    assert.equal(items.find(item => item.uid === 'new-1').status, 'completed');
+    assert.equal(items.find(item => item.uid === eggsUid).status, 'completed');
     assert.equal(items.find(item => item.uid === 'loose-eggs').status, open);
     await api('/api/items/' + added.item.id, 'PATCH', { name: 'Fresh eggs', detail: '×2' });
     const renamed = await until(state => state.homeAssistant.pending === 0);
-    assert.equal(items.find(item => item.uid === 'new-1').summary, 'Fresh eggs ×2');
-    assert.equal(items.find(item => item.uid === 'new-1').status, 'completed');
+    assert.equal(items.find(item => item.uid === eggsUid).summary, 'Fresh eggs ×2');
+    assert.equal(items.find(item => item.uid === eggsUid).status, 'completed');
     assert.equal(renamed.items.find(item => item.id === added.item.id).detail, '×2');
 
     const hiddenRequest = await fetch(app.base + '/api/lists', {
       method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ listId: costco }),
     });
     assert.equal(hiddenRequest.status, 409);
-    assert.deepEqual(children.heading, ['costco-milk', 'new-1']);
+    assert.deepEqual(children.heading, ['costco-milk', eggsUid]);
     const refreshed = await api('/api/lists/refresh', 'POST', {});
     assert.equal(refreshed.lists.some(list => list.id === costco), true);
     await api('/api/items/' + refreshed.items.find(item => item.name === 'Fresh eggs ×2').id, 'DELETE', {});
@@ -410,7 +414,7 @@ test('shared checklist restores discovered stores, syncs both ways, and retains 
     const deletion = await api('/api/lists', 'DELETE', { listId: costco, deleteFromKeep: true });
     assert.equal(deletion.queued, true);
     await until(state => state.homeAssistant.pending === 0 && !state.lists.some(list => list.id === costco));
-    assert.deepEqual(items.map(item => item.uid), ['loose-milk', 'loose-eggs', 'pantry-heading', 'pantry-rice']);
+    assert.deepEqual(items.map(item => item.uid), ['loose-milk', 'loose-eggs', groceriesHeading, 'pantry-heading', 'pantry-rice']);
 
     const pendingPantry = await api('/api/items', 'POST', { listId: pantry.id, name: 'Unsynced beans' });
     keepEdit = () => {
@@ -421,10 +425,18 @@ test('shared checklist restores discovered stores, syncs both ways, and retains 
     assert.equal(removedInKeep.homeAssistant.pending, 0);
     assert.equal(removedInKeep.lists.some(list => list.id === pantry.id), false);
     assert.equal(removedInKeep.items.some(item => item.id === pendingPantry.item.id || item.name === 'Rice'), false);
-    assert.deepEqual(items.map(item => item.uid), ['loose-milk', 'loose-eggs']);
+    assert.deepEqual(items.map(item => item.uid), ['loose-milk', 'loose-eggs', groceriesHeading]);
     const restoredPantry = await api('/api/lists', 'POST', { name: 'Pantry staples' });
     assert.equal(restoredPantry.list.id, pantry.id);
     assert.ok(restoredPantry.state.items.some(item => item.id === pendingPantry.item.id));
+
+    const empty = (await api('/api/lists', 'POST', { name: 'Empty market' })).list;
+    const withEmptyStore = await until(state => !state.homeAssistant.pending
+      && state.lists.find(list => list.id === empty.id)?.canDeleteFromKeep);
+    assert.equal(withEmptyStore.items.some(item => item.listId === empty.id), false);
+    assert.equal(items.filter(item => item.summary === 'Empty market').length, 1);
+    await api('/api/lists/refresh', 'POST', {});
+    assert.equal(items.filter(item => item.summary === 'Empty market').length, 1);
 
     await api('/api/home-assistant', 'DELETE', { shared: true });
     await app.stop();

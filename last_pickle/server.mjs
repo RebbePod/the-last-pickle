@@ -6,7 +6,7 @@ import { dirname, extname, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkGeminiKey, normalizeGeminiKey } from './gemini.mjs';
 import { createHomeAssistant, deleteSharedHeading, isTodoEntity, renameSharedHeading, sendToHomeAssistant, sendToSharedChecklist, sharedStoreItems, titleKey, undoWindow } from './home-assistant.mjs';
-import { archiveStore, bindingFor, connectSharedChecklist, deletingStore, initializeShoppingState, replaceSnapshot, sharedSync, snapshotsFor, visibleItems } from './server/shopping-state.mjs';
+import { archiveStore, bindingFor, connectSharedChecklist, deletingStore, initializeShoppingState, queueMissingHeadings, replaceSnapshot, sharedSync, snapshotsFor, visibleItems } from './server/shopping-state.mjs';
 import { createStore, migrateSecrets, writeSecret } from './server/storage.mjs';
 import { readJson, readPhoto, respond, statusError } from './server/http.mjs';
 import { findStoreLogo, readStoreLogo } from './server/store-logos.mjs';
@@ -243,7 +243,7 @@ async function syncHomeAssistantList(client, listId, entity, job, forceRefresh) 
       snapshot = await deleteSharedHeading(client, entity, job.heading);
     } else if (job?.type === 'rename-store') {
       snapshot = await renameSharedHeading(client, entity, job.heading, job.name);
-    } else if (job?.type === 'add') {
+    } else if (job?.type === 'add' || job?.type === 'create-store') {
       const recordBaseline = baseline => mutate(next => {
         const pending = next.haQueue.find(entry => entry.id === job.id);
         if (!pending) return { changed: false };
@@ -296,10 +296,11 @@ async function syncHomeAssistantList(client, listId, entity, job, forceRefresh) 
       if (refreshError) next.haErrors[listId] = refreshError;
       else delete next.haErrors[listId];
       if (job) next.haQueue = next.haQueue.filter(entry => entry.id !== job.id);
+      const queuedHeadings = shared && snapshot.canIndent && queueMissingHeadings(next);
       if (addedUid) {
         for (const pending of next.haQueue) if (pending.itemId === job.id) pending.uid = addedUid;
       }
-      return { changed: changed || errorChanged || Boolean(job) };
+      return { changed: changed || errorChanged || Boolean(job) || queuedHeadings };
     });
     if (job) refreshAfterChange.add(listId);
     return refreshError;
@@ -349,7 +350,7 @@ async function updateHomeAssistant(request, response) {
     await Promise.all(syncingLists.values());
     const keepsQueuedDestination = shared && connecting && !previousEntity
       && store.state.haQueue.every(job => job.entity === entity);
-    if (entity !== previousEntity && !keepsQueuedDestination && store.state.haQueue.some(job => shared || job.listId === listId)) {
+    if (entity !== previousEntity && !keepsQueuedDestination && store.state.haQueue.some(job => job.type !== 'create-store' && (shared || job.listId === listId))) {
       throw statusError(409, 'Wait for pending shopping changes to sync before changing the connection.');
     }
     let remoteItems;
@@ -373,6 +374,7 @@ async function updateHomeAssistant(request, response) {
       await mutate(next => {
         if (shared) {
           delete next.haErrors[sharedSync];
+          if (entity !== previousEntity) next.haQueue = next.haQueue.filter(job => job.type !== 'create-store');
           if (connecting) {
             connectSharedChecklist(next, entity, remoteItems);
           } else {
@@ -494,8 +496,8 @@ const dataWrite = async (request, response, path) => {
           });
           return { queued: true, list: { id: existing.id, name } };
         }
-        if (next.sharedEntity && next.haQueue.some(job => job.type === 'add' && job.listId === existing.id)) {
-          throw statusError(409, 'Wait for the first items in this store to sync before renaming it.');
+        if (next.sharedEntity && next.haQueue.some(job => ['add', 'create-store'].includes(job.type) && job.listId === existing.id)) {
+          throw statusError(409, 'Wait for this store to sync before renaming it.');
         }
         existing.name = name;
         return { list: { id: existing.id, name } };
@@ -512,6 +514,7 @@ const dataWrite = async (request, response, path) => {
       }
       next.archivedLists = next.archivedLists.filter(entry => entry.id !== list.id);
       next.lists.push(list);
+      queueMissingHeadings(next);
       return { list: { id: list.id, name }, restored: Boolean(archived) };
     }
 

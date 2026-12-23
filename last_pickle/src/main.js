@@ -972,7 +972,6 @@ function updateScanner() {
     chime.querySelector('svg')?.setAttribute('aria-hidden', 'true');
   }
   $('voice-mode').hidden = !settings.voice;
-  $('voice-mode').disabled = working;
   $('voice-mode').setAttribute('aria-pressed', Boolean(recognition));
   $('camera-action').hidden = Boolean(stream) && !starting;
   $('camera-action').disabled = starting;
@@ -1249,6 +1248,7 @@ async function scanItem(image, listId, { code, active, signal, mode }) {
   const mayUseGemini = ['connected', 'managed'].includes(state.gemini)
     && (mode === 'photo' || performance.now() - lastLiveGemini >= liveGeminiInterval);
   const result = await resolveScan(evidence, mayUseGemini ? async () => {
+    if (!active()) return null;
     lastLiveGemini = performance.now();
     hint('Checking with Gemini…');
     return imageEvidence(jpeg, signal, true).catch(() => null);
@@ -1346,7 +1346,10 @@ function toggleVoice() {
     hint();
     return;
   }
-  if (working || document.querySelector('dialog[open]')) return;
+  if (document.querySelector('dialog[open]')) return;
+  manualScan = undefined;
+  scanController?.abort();
+  hint();
   startVoice();
 }
 

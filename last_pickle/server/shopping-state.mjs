@@ -124,6 +124,19 @@ function reconcileSharedStores(data, { items, children }) {
   return changed;
 }
 
+export function queueMissingHeadings(data) {
+  if (!data.sharedEntity) return false;
+  const pending = new Set(data.haQueue.map(job => job.listId));
+  const missing = data.lists.filter(list => list.keepHeading?.entity !== data.sharedEntity && !pending.has(list.id));
+  for (const list of missing) {
+    data.haQueue.push({
+      id: randomUUID(), type: 'create-store', listId: list.id, entity: data.sharedEntity,
+      name: list.name, readyAt: Date.now(),
+    });
+  }
+  return missing.length > 0;
+}
+
 export function connectSharedChecklist(data, entity, snapshot) {
   if (data.sharedEntity !== entity) {
     data.sharedSnapshots = Object.fromEntries(Object.entries(data.haSnapshots).filter(([id]) => data.haBindings[id] === entity));
@@ -138,6 +151,7 @@ export function connectSharedChecklist(data, entity, snapshot) {
     }
   }
   replaceSnapshot(data, sharedSync, snapshot);
+  queueMissingHeadings(data);
 }
 
 export function replaceSnapshot(data, listId, remoteItems, addedUid, addedItem) {
