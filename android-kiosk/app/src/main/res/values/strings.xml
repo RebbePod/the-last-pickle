@@ -1,0 +1,13 @@
+<resources>
+    <string name="app_name">The Last Pickle Kiosk</string>
+    <string name="browser_controls">Browser controls</string>
+    <string name="retry">Try again</string>
+    <string name="remember_site_media">Remember for this site</string>
+    <string name="detailed_logging">Detailed logging</string>
+    <string name="empty_event_log">No events recorded</string>
+    <string name="open_on_wake">Open directly on wake</string>
+    <string name="app_return_service">Last Pickle App Return</string>
+    <string name="app_return_service_description">Returns to The Last Pickle Kiosk after an app switch when you turn on App return. Detects app window changes without reading screen content or typing. You can open Android Settings from the PIN-protected kiosk menu.</string>
+    <string name="pull_to_refresh">Pull to refresh</string>
+    <string name="return_from_settings">Return from Android Settings</string>
+</resources>

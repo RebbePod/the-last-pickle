@@ -1,3 +1,8 @@
+# 0.1.35
+
+- Open full screen automatically from the Home Assistant sidebar.
+- Include the Android kiosk companion, which can restrict browsing to The Last Pickle when its menu PIN is set.
+
 # 0.1.34
 
 - Add full-screen mode and session recovery through the Home Assistant sidebar. Let regular Home Assistant users scan and manage shopping items.

@@ -9,7 +9,7 @@ import { walmartCartUrl, walmartSearchUrl } from './walmart.js';
 import { version } from '../package.json';
 import { createSteadyFrameDetector, hasSharpDetail, sampleFrame } from './steady-frame.js';
 
-const icons = import.meta.glob('/node_modules/lucide-static/icons/{barcode,camera,check,chevron-down,external-link,flashlight,image,keyboard,list-checks,maximize,mic,palette,pencil,plus,refresh-cw,scan-line,scan-text,settings-2,shopping-basket,sparkles,store,trash-2,volume-2,volume-x,x}.svg', {
+const icons = import.meta.glob('/node_modules/lucide-static/icons/{barcode,camera,check,chevron-down,external-link,flashlight,image,keyboard,list-checks,mic,palette,pencil,plus,refresh-cw,scan-line,scan-text,settings-2,shopping-basket,sparkles,store,trash-2,volume-2,volume-x,x}.svg', {
   eager: true, query: '?raw', import: 'default',
 });
 const icon = name => icons[`/node_modules/lucide-static/icons/${name}.svg`] || '';
@@ -2159,23 +2159,8 @@ if (embedded) {
   document.body.dataset.embedded = 'true';
 }
 const stationLink = document.querySelector('.embedded-open');
-const kioskButton = $('toggle-kiosk');
 if (insideHomeAssistant) {
-  kioskButton.hidden = false;
-  let kiosk = false;
-  try { kiosk = localStorage.getItem('pantry.haKiosk') === 'true'; } catch { /* Storage may be unavailable. */ }
-  const applyKiosk = () => {
-    window.parent.postMessage({ type: kiosk ? 'home-assistant/subscribe-properties' : 'home-assistant/unsubscribe-properties',
-      ...(kiosk ? { kioskMode: true } : {}) }, location.origin);
-    kioskButton.setAttribute('aria-pressed', kiosk);
-    $('kiosk-label').textContent = kiosk ? 'Exit full screen' : 'Full screen';
-  };
-  kioskButton.addEventListener('click', () => {
-    kiosk = !kiosk;
-    try { localStorage.setItem('pantry.haKiosk', String(kiosk)); } catch { /* Keep the session setting. */ }
-    applyKiosk();
-  });
-  if (kiosk) applyKiosk();
+  window.parent.postMessage({ type: 'home-assistant/subscribe-properties', kioskMode: true }, location.origin);
 } else if (homeAssistantPanel) {
   location.replace(homeAssistantPanel);
 } else if (embedded && !homeAssistantIngress) {

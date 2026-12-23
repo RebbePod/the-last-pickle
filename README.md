@@ -22,6 +22,8 @@ Scanner preferences such as the auto-add delay, voice entry, and theme are saved
 
 [App requirements and local installation](last_pickle/DOCS.md)
 
+For a dedicated Android scanner phone, [The Last Pickle Kiosk](android-kiosk/README.md) opens your scanner page fullscreen and supports a PIN-protected menu.
+
 ## Run locally
 
 Use Node.js 24 or newer.
