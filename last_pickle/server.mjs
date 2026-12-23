@@ -809,6 +809,20 @@ const mime = {
   '.gz': 'application/gzip',
 };
 
+function isIngressAdmin(request) {
+  const groups = request.headers['x-remote-user-groups'];
+  return typeof groups === 'string' && groups.split(',').some(group => group.trim() === 'system-admin');
+}
+
+function regularUserCanCall(path, method) {
+  return path === '/api/state' && method === 'GET'
+    || path === '/api/preferences' && method === 'PATCH'
+    || ['/api/lists/refresh', '/api/recognize', '/api/lists', '/api/items'].includes(path) && method === 'POST'
+    || path === '/api/walmart/match' && method === 'PUT'
+    || /^\/api\/products\/\d{8,14}$/.test(path) && ['GET', 'POST'].includes(method)
+    || /^\/api\/items\/[a-z0-9-]+$/.test(path) && ['PATCH', 'DELETE'].includes(method);
+}
+
 const server = createServer(async (request, response) => {
   response.setHeader('X-Content-Type-Options', 'nosniff');
   response.setHeader('Referrer-Policy', 'no-referrer');
@@ -820,7 +834,12 @@ const server = createServer(async (request, response) => {
     }
     const url = new URL(request.url, 'http://localhost');
     const path = decodeURIComponent(url.pathname);
+    // Supervisor strips and supplies the identity headers. Trust them only after the peer check above.
+    const regularUser = ingressOnly && !isIngressAdmin(request);
     if (path.startsWith('/api/')) {
+      if (regularUser && !regularUserCanCall(path, request.method)) {
+        throw statusError(403, 'A Home Assistant administrator is required for this setting.');
+      }
       if (request.headers['sec-fetch-site'] === 'cross-site') throw statusError(403, 'This request must come from The Last Pickle.');
       if (path === '/api/session' && request.method === 'POST') {
         const body = await readJson(request);
@@ -911,7 +930,8 @@ const server = createServer(async (request, response) => {
         throw statusError(400, 'Open The Last Pickle from its Home Assistant sidebar entry.');
       }
       const base = prefix.endsWith('/') ? prefix : `${prefix}/`;
-      const page = (await readFile(file, 'utf8')).replace('<head>', () => `<head>\n  <base href="${base}">`);
+      const html = (await readFile(file, 'utf8')).replace('<head>', () => `<head>\n  <base href="${base}">`);
+      const page = regularUser ? html.replace('<body ', '<body data-regular-user="true" ') : html;
       response.writeHead(200, { 'Content-Type': mime['.html'], 'Content-Length': Buffer.byteLength(page), 'Cache-Control': 'no-store' });
       return response.end(request.method === 'HEAD' ? undefined : page);
     }

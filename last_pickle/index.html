@@ -15,7 +15,8 @@
   <nav class="top-nav" aria-label="Main navigation">
     <a href="#station" data-page="station"><span data-icon="scan-line"></span>Scan</a>
     <a href="#lists" data-page="lists"><span data-icon="list-checks"></span>Lists</a>
-    <button type="button" id="open-settings" aria-haspopup="dialog"><span data-icon="settings-2"></span>Settings</button>
+    <a href="#settings" id="open-settings" data-page="settings"><span data-icon="settings-2"></span>Settings</a>
+    <button type="button" id="toggle-kiosk" aria-pressed="false" hidden><span data-icon="maximize"></span><span id="kiosk-label">Full screen</span></button>
     <a href="./" target="_blank" rel="noopener" class="embedded-open" aria-label="Open The Last Pickle in a new tab" hidden><span data-icon="external-link"></span>Open</a>
   </nav>
 
@@ -87,105 +88,11 @@
       </section>
     </div>
     <footer class="page-footer" id="sample-note" hidden>Preview · sample items</footer>
-  </main>
-
-  <div class="toast" id="toast" role="status" hidden>
-    <span class="toast-icon" data-icon="check"></span><span id="toast-text"></span>
-    <button type="button" id="toast-undo" hidden>Undo</button>
-    <button type="button" id="toast-close" aria-label="Dismiss notification" data-icon="x"></button>
-  </div>
-
-  <dialog id="item-dialog">
-    <form id="item-form">
-      <div class="dialog-heading"><h2 id="item-title">Add an item</h2><button type="button" data-close aria-label="Close" data-icon="x"></button></div>
-      <div class="review-evidence">
-        <img id="item-photo" alt="Scanned item" hidden>
-        <p id="item-description"></p>
-      </div>
-      <div id="item-suggestions" class="item-suggestions" aria-label="Suggested item names" hidden></div>
-      <label class="field-label" for="item-name">Item name</label>
-      <input id="item-name" placeholder="e.g. Rolled oats" autocomplete="off" inputmode="text" maxlength="120" autofocus required>
-      <div class="entry-options">
-        <div id="item-store-field">
-          <label class="field-label" for="item-destination">Add to</label>
-          <button type="button" class="picker-trigger" id="item-destination" aria-expanded="false" aria-controls="store-picker-dialog" aria-haspopup="dialog"><span class="store-picker-icon" aria-hidden="true"></span><span class="store-picker-value"></span><span data-icon="chevron-down" aria-hidden="true"></span></button>
-        </div>
-        <div>
-          <label class="field-label" for="item-detail">Quantity or size</label>
-          <button type="button" class="picker-trigger" id="item-detail" aria-expanded="false" aria-controls="item-detail-options"><span id="item-detail-value">Optional</span><span data-icon="chevron-down"></span></button>
-        </div>
-      </div>
-      <div class="entry-picker detail-options" id="item-detail-options" role="group" aria-label="Choose quantity or size" hidden></div>
-      <input class="custom-detail" id="item-custom-detail" aria-label="Extra item detail" placeholder="e.g. 500 g" maxlength="40" disabled hidden>
-      <div class="dialog-actions">
-        <button type="button" id="reject-scan" class="secondary-button" data-close>Reject</button>
-        <button class="primary-button" type="submit" id="item-submit"><svg id="auto-add-ring" aria-hidden="true"><path class="ring-track"></path><path class="ring-progress" pathLength="1"></path></svg><span id="auto-add-countdown" aria-hidden="true" hidden></span><span id="item-submit-label">Add item</span></button>
-        <span id="auto-add-help" hidden>This item will be added automatically. Edit or cancel to stop the timer.</span>
-      </div>
-      <p class="field-hint" id="auto-add-status" role="status"></p>
-    </form>
-  </dialog>
-
-  <dialog id="walmart-cart-dialog" aria-labelledby="walmart-cart-title">
-    <div class="dialog-inner">
-      <div class="dialog-heading"><h2 id="walmart-cart-title">Send list to Walmart</h2><button type="button" data-close aria-label="Close" data-icon="x"></button></div>
-      <div id="walmart-cart-items"></div>
-      <p id="walmart-cart-status" class="field-hint" role="status"></p>
-      <a id="walmart-cart-link" class="primary-button" target="_blank" rel="noopener noreferrer" hidden>Add to Walmart cart</a>
-    </div>
-  </dialog>
-
-  <dialog id="store-picker-dialog" aria-labelledby="store-picker-title">
-    <div class="dialog-inner">
-      <div class="dialog-heading">
-        <h2 id="store-picker-title">Choose store</h2>
-        <button type="button" id="picker-new-store" aria-label="New store" title="New store" data-icon="plus"></button>
-        <button type="button" data-close aria-label="Close" data-icon="x"></button>
-      </div>
-      <div id="store-picker-options" role="group" aria-label="Stores"></div>
-    </div>
-  </dialog>
-
-  <dialog id="list-dialog" aria-labelledby="list-dialog-title">
-    <form id="list-form">
-      <div class="dialog-heading"><h2 id="list-dialog-title">New store</h2><button type="button" data-close aria-label="Close" data-icon="x"></button></div>
-      <label class="field-label" for="list-name">Name</label>
-      <input id="list-name" placeholder="e.g. Farmers market" autocomplete="off" maxlength="50" autofocus required>
-      <label class="field-label" for="store-logo-mode">Store icon</label>
-      <select id="store-logo-mode">
-        <option value="auto">Find logo automatically</option>
-        <option value="custom">Upload an image</option>
-        <option value="default">Default storefront icon</option>
-      </select>
-      <label class="field-label" id="store-logo-file" hidden>
-        Logo image
-        <input type="file" id="store-logo-upload" accept="image/png,image/jpeg,image/webp">
-      </label>
-      <button class="primary-button" type="submit" id="list-submit">Create store</button>
-      <p class="field-hint" id="list-creation-status" role="status"></p>
-    </form>
-  </dialog>
-
-  <dialog id="remove-store-dialog" aria-labelledby="remove-store-title">
-    <form id="remove-store-form">
-      <div class="dialog-heading"><h2 id="remove-store-title">Remove store</h2><button type="button" data-close aria-label="Cancel" data-icon="x"></button></div>
-      <p id="remove-store-description"></p>
-      <div class="dialog-actions">
-        <button class="secondary-button" type="submit" name="destination" value="app" id="remove-store-from-app">Remove store</button>
-        <button class="danger-button" type="submit" name="destination" value="keep" id="delete-store-from-keep">Delete from Keep</button>
-      </div>
-    </form>
-  </dialog>
-
-  <dialog id="settings-dialog" class="settings-dialog" aria-labelledby="settings-title">
-    <div class="dialog-inner">
+    <section id="settings-page" class="settings-page" aria-labelledby="settings-title" hidden>
       <header class="settings-header">
-        <div class="dialog-heading">
-          <div class="settings-identity">
-            <img src="/app-icon.png" alt="" width="48" height="48">
-            <div><h2 id="settings-title">Settings</h2><button id="app-version" class="version-button" type="button" title="Open Developer tools"></button></div>
-          </div>
-          <button type="button" data-close aria-label="Close settings" data-icon="x"></button>
+        <div class="settings-identity">
+          <img src="/app-icon.png" alt="" width="48" height="48">
+          <div><h2 id="settings-title">Settings</h2><button id="app-version" class="version-button" type="button" title="Open Developer tools"></button></div>
         </div>
         <div class="settings-tabs" role="tablist" aria-label="Settings categories">
           <button type="button" id="settings-scan-tab" role="tab" aria-selected="true" aria-controls="settings-scan"><span data-icon="scan-line"></span>Scan</button>
@@ -354,8 +261,97 @@
           </form>
         </details>
       </section>
+    </section>
+  </main>
+
+  <div class="toast" id="toast" role="status" hidden>
+    <span class="toast-icon" data-icon="check"></span><span id="toast-text"></span>
+    <button type="button" id="toast-undo" hidden>Undo</button>
+    <button type="button" id="toast-close" aria-label="Dismiss notification" data-icon="x"></button>
+  </div>
+
+  <dialog id="item-dialog">
+    <form id="item-form">
+      <div class="dialog-heading"><h2 id="item-title">Add an item</h2><button type="button" data-close aria-label="Close" data-icon="x"></button></div>
+      <div class="review-evidence">
+        <img id="item-photo" alt="Scanned item" hidden>
+        <p id="item-description"></p>
+      </div>
+      <div id="item-suggestions" class="item-suggestions" aria-label="Suggested item names" hidden></div>
+      <label class="field-label" for="item-name">Item name</label>
+      <input id="item-name" placeholder="e.g. Rolled oats" autocomplete="off" inputmode="text" maxlength="120" autofocus required>
+      <div class="entry-options">
+        <div id="item-store-field">
+          <label class="field-label" for="item-destination">Add to</label>
+          <button type="button" class="picker-trigger" id="item-destination" aria-expanded="false" aria-controls="store-picker-dialog" aria-haspopup="dialog"><span class="store-picker-icon" aria-hidden="true"></span><span class="store-picker-value"></span><span data-icon="chevron-down" aria-hidden="true"></span></button>
+        </div>
+        <div>
+          <label class="field-label" for="item-detail">Quantity or size</label>
+          <button type="button" class="picker-trigger" id="item-detail" aria-expanded="false" aria-controls="item-detail-options"><span id="item-detail-value">Optional</span><span data-icon="chevron-down"></span></button>
+        </div>
+      </div>
+      <div class="entry-picker detail-options" id="item-detail-options" role="group" aria-label="Choose quantity or size" hidden></div>
+      <input class="custom-detail" id="item-custom-detail" aria-label="Extra item detail" placeholder="e.g. 500 g" maxlength="40" disabled hidden>
+      <div class="dialog-actions">
+        <button type="button" id="reject-scan" class="secondary-button" data-close>Reject</button>
+        <button class="primary-button" type="submit" id="item-submit"><svg id="auto-add-ring" aria-hidden="true"><path class="ring-track"></path><path class="ring-progress" pathLength="1"></path></svg><span id="auto-add-countdown" aria-hidden="true" hidden></span><span id="item-submit-label">Add item</span></button>
+        <span id="auto-add-help" hidden>This item will be added automatically. Edit or cancel to stop the timer.</span>
+      </div>
+      <p class="field-hint" id="auto-add-status" role="status"></p>
+    </form>
+  </dialog>
+
+  <dialog id="walmart-cart-dialog" aria-labelledby="walmart-cart-title">
+    <div class="dialog-inner">
+      <div class="dialog-heading"><h2 id="walmart-cart-title">Send list to Walmart</h2><button type="button" data-close aria-label="Close" data-icon="x"></button></div>
+      <div id="walmart-cart-items"></div>
+      <p id="walmart-cart-status" class="field-hint" role="status"></p>
+      <a id="walmart-cart-link" class="primary-button" target="_blank" rel="noopener noreferrer" hidden>Add to Walmart cart</a>
     </div>
   </dialog>
+
+  <dialog id="store-picker-dialog" aria-labelledby="store-picker-title">
+    <div class="dialog-inner">
+      <div class="dialog-heading">
+        <h2 id="store-picker-title">Choose store</h2>
+        <button type="button" id="picker-new-store" aria-label="New store" title="New store" data-icon="plus"></button>
+        <button type="button" data-close aria-label="Close" data-icon="x"></button>
+      </div>
+      <div id="store-picker-options" role="group" aria-label="Stores"></div>
+    </div>
+  </dialog>
+
+  <dialog id="list-dialog" aria-labelledby="list-dialog-title">
+    <form id="list-form">
+      <div class="dialog-heading"><h2 id="list-dialog-title">New store</h2><button type="button" data-close aria-label="Close" data-icon="x"></button></div>
+      <label class="field-label" for="list-name">Name</label>
+      <input id="list-name" placeholder="e.g. Farmers market" autocomplete="off" maxlength="50" autofocus required>
+      <label class="field-label" for="store-logo-mode">Store icon</label>
+      <select id="store-logo-mode">
+        <option value="auto">Find logo automatically</option>
+        <option value="custom">Upload an image</option>
+        <option value="default">Default storefront icon</option>
+      </select>
+      <label class="field-label" id="store-logo-file" hidden>
+        Logo image
+        <input type="file" id="store-logo-upload" accept="image/png,image/jpeg,image/webp">
+      </label>
+      <button class="primary-button" type="submit" id="list-submit">Create store</button>
+      <p class="field-hint" id="list-creation-status" role="status"></p>
+    </form>
+  </dialog>
+
+  <dialog id="remove-store-dialog" aria-labelledby="remove-store-title">
+    <form id="remove-store-form">
+      <div class="dialog-heading"><h2 id="remove-store-title">Remove store</h2><button type="button" data-close aria-label="Cancel" data-icon="x"></button></div>
+      <p id="remove-store-description"></p>
+      <div class="dialog-actions">
+        <button class="secondary-button" type="submit" name="destination" value="app" id="remove-store-from-app">Remove store</button>
+        <button class="danger-button" type="submit" name="destination" value="keep" id="delete-store-from-keep">Delete from Keep</button>
+      </div>
+    </form>
+  </dialog>
+
 
   <dialog id="login-dialog">
     <form id="login-form">

@@ -9,7 +9,7 @@ import { walmartCartUrl, walmartSearchUrl } from './walmart.js';
 import { version } from '../package.json';
 import { createSteadyFrameDetector, hasSharpDetail, sampleFrame } from './steady-frame.js';
 
-const icons = import.meta.glob('/node_modules/lucide-static/icons/{barcode,camera,check,chevron-down,external-link,flashlight,image,keyboard,list-checks,mic,palette,pencil,plus,refresh-cw,scan-line,scan-text,settings-2,shopping-basket,sparkles,store,trash-2,volume-2,volume-x,x}.svg', {
+const icons = import.meta.glob('/node_modules/lucide-static/icons/{barcode,camera,check,chevron-down,external-link,flashlight,image,keyboard,list-checks,maximize,mic,palette,pencil,plus,refresh-cw,scan-line,scan-text,settings-2,shopping-basket,sparkles,store,trash-2,volume-2,volume-x,x}.svg', {
   eager: true, query: '?raw', import: 'default',
 });
 const icon = name => icons[`/node_modules/lucide-static/icons/${name}.svg`] || '';
@@ -43,10 +43,23 @@ const sources = {
 const query = new URLSearchParams(location.search);
 const embedded = query.get('embed') === '1';
 const homeAssistantIngress = /^\/api\/hassio_ingress\/[^/]+\//.test(new URL(document.baseURI).pathname);
-const referringPage = URL.parse(document.referrer);
-const homeAssistantPanel = homeAssistantIngress && referringPage?.origin === location.origin
-  && /^\/(?:[a-z0-9]+_)?last_pickle\/?$/.test(referringPage.pathname)
-  ? referringPage.origin + referringPage.pathname : '';
+const insideHomeAssistant = homeAssistantIngress && window.parent !== window;
+function findHomeAssistantPanel() {
+  if (!homeAssistantIngress) return '';
+  let parentPage = URL.parse(document.referrer);
+  if (insideHomeAssistant) {
+    try { parentPage = new URL(window.parent.location.href); } catch { /* Use the same-origin referrer when available. */ }
+  }
+  let savedPath;
+  try { savedPath = localStorage.getItem('pantry.haPanel'); } catch { /* Storage may be unavailable. */ }
+  const pattern = /^\/(?:app\/)?(?:[a-z0-9]+_)?last_pickle\/?$/;
+  if (parentPage?.origin === location.origin && pattern.test(parentPage.pathname)) {
+    try { localStorage.setItem('pantry.haPanel', parentPage.pathname); } catch { /* Storage may be unavailable. */ }
+    return parentPage.pathname;
+  }
+  return pattern.test(savedPath || '') ? savedPath : '';
+}
+const homeAssistantPanel = findHomeAssistantPanel();
 
 const preferenceDefaults = {
   ding: true, speak: false, voice: false, awake: true, flashlight: false,
@@ -183,7 +196,7 @@ const preferredTheme = matchMedia('(prefers-color-scheme: dark)');
 function applyTheme() {
   const dark = settings.theme === 'dark' || (settings.theme === 'system' && preferredTheme.matches);
   document.documentElement.dataset.theme = dark ? 'dark' : 'light';
-  document.querySelector('meta[name="theme-color"]').content = dark ? '#111514' : '#f4f6f3';
+  document.querySelector('meta[name="theme-color"]').content = dark ? '#161616' : '#f4f6f3';
 }
 
 const detailPresets = ['×2', '×3', '×4', '×6', 'Small', 'Medium', 'Large'];
@@ -521,7 +534,7 @@ function setConnection(value) {
   $('station-status').dataset.state = value;
   $('connection-text').textContent = {
     connecting: 'Connecting', online: 'Station ready', offline: 'Connection lost', locked: 'Locked',
-    'ingress-expired': ingressReconnect ? 'Reconnecting to Home Assistant…' : 'Reopen The Last Pickle from the Home Assistant sidebar.',
+    'ingress-expired': 'Reconnecting to Home Assistant…',
   }[value];
 }
 
@@ -534,9 +547,9 @@ function handleApiUnauthorized(response, payload) {
       if (stream || starting) autoCameraAttempted = false;
       stopCamera();
       stopVoice();
-      retryIngress();
     }
     setConnection('ingress-expired');
+    retryIngress();
   } else if (payload.code === 'household_key_required' || payload.error === 'Enter your household access key.') {
     openLogin();
   }
@@ -551,10 +564,30 @@ function retryIngress() {
       if (document.hidden || connection !== 'ingress-expired') return;
       await refresh();
     }
+    if (connection === 'ingress-expired' && !document.hidden) recoverHomeAssistantPanel();
   })().finally(() => {
     ingressReconnect = undefined;
-    if (connection === 'ingress-expired') setConnection(connection);
   });
+}
+
+let lastPanelRecovery = 0;
+function recoverHomeAssistantPanel() {
+  if (!homeAssistantPanel || document.querySelector('dialog[open]')) return;
+  try { lastPanelRecovery = Number(sessionStorage.getItem('pantry.panelRecovery')) || lastPanelRecovery; }
+  catch { /* Use the in-memory cooldown. */ }
+  if (Date.now() - lastPanelRecovery < 60_000) return;
+  lastPanelRecovery = Date.now();
+  try { sessionStorage.setItem('pantry.panelRecovery', String(lastPanelRecovery)); }
+  catch {
+    // Without persisted cooldown, leave automatic renewal to Home Assistant.
+    if (insideHomeAssistant) return;
+  }
+  if (!insideHomeAssistant) location.replace(homeAssistantPanel);
+  else {
+    try {
+      if (window.parent.location.pathname === homeAssistantPanel) window.parent.location.reload();
+    } catch { /* Keep retrying the app within the current panel. */ }
+  }
 }
 
 async function request(path, { method = 'GET', body, timeout = 9000, signal } = {}) {
@@ -1059,20 +1092,27 @@ function updateSuggestionSelection() {
 }
 
 function syncPage() {
-  const page = location.hash === '#lists' ? 'lists' : 'station';
+  const destination = location.hash.slice(1);
+  const page = ['lists', 'settings'].includes(destination) ? destination : 'station';
   const previous = document.body.dataset.page;
   document.body.dataset.page = page;
-  $('station-panel').hidden = page === 'lists';
+  $('station-panel').hidden = page !== 'station';
+  $('settings-page').hidden = page !== 'settings';
+  if (page !== previous) {
+    if (previous === 'settings') leaveSettings();
+    if (page === 'settings') enterSettings();
+    scrollPageToTop();
+  }
   updateSwipeTip();
   document.querySelectorAll('.top-nav a').forEach(link => {
     if (link.dataset.page === page) link.setAttribute('aria-current', 'page');
     else link.removeAttribute('aria-current');
   });
-  if (page === 'lists') {
+  if (page !== 'station') {
     stopCamera();
     stopVoice();
   } else {
-    if (previous === 'lists') autoCameraAttempted = false;
+    if (previous !== 'station') autoCameraAttempted = false;
     revealScanStore($('scan-stores').querySelector('[aria-pressed="true"]'));
     maybeStartCamera();
   }
@@ -1789,6 +1829,13 @@ $('app-version').addEventListener('click', () => {
   tab.focus();
 });
 
+if (document.body.dataset.regularUser === 'true') {
+  $('settings-sync-tab').hidden = true;
+  $('settings-stores-tab').hidden = true;
+  $('app-version').disabled = true;
+  $('app-version').removeAttribute('title');
+}
+
 const settingsTabs = [...document.querySelectorAll('.settings-tabs [role="tab"]')];
 function selectSettingsTab(tab) {
   for (const option of settingsTabs) {
@@ -1797,7 +1844,7 @@ function selectSettingsTab(tab) {
     option.tabIndex = active ? 0 : -1;
     $(option.getAttribute('aria-controls')).hidden = !active;
   }
-  $('settings-dialog').scrollTop = 0;
+  scrollPageToTop();
   if (tab.id === 'settings-developer-tab') void refreshDeveloper();
 }
 
@@ -1818,7 +1865,12 @@ for (const tab of settingsTabs) {
   });
 }
 
-$('open-settings').addEventListener('click', () => {
+function scrollPageToTop() {
+  document.querySelector('.layout').scrollTop = 0;
+  window.scrollTo(0, 0);
+}
+
+function enterSettings() {
   $('gemini-message').textContent = '';
   $('gemini-key').value = '';
   $('home-assistant-message').textContent = '';
@@ -1829,9 +1881,9 @@ $('open-settings').addEventListener('click', () => {
   renderHomeAssistantSettings();
   $('home-assistant-store').value = selected || '';
   loadHomeAssistantStore();
-  $('settings-dialog').showModal();
-});
-$('settings-dialog').addEventListener('close', () => {
+}
+
+function leaveSettings() {
   const developerTab = $('settings-developer-tab');
   if (developerTab.getAttribute('aria-selected') === 'true') selectSettingsTab($('settings-scan-tab'));
   developerTab.hidden = true;
@@ -1841,8 +1893,7 @@ $('settings-dialog').addEventListener('close', () => {
   $('developer-clear-status').textContent = '';
   $('gemini-key').value = '';
   $('home-assistant-token').value = '';
-  maybeStartCamera();
-});
+}
 function setConfirmationChime(enabled) {
   settings.ding = enabled;
   $('ding-feedback').checked = enabled;
@@ -2082,7 +2133,6 @@ function resumeStation() {
   }
   if (connection === 'ingress-expired') {
     retryIngress();
-    setConnection(connection);
   } else {
     void refresh();
   }
@@ -2109,9 +2159,25 @@ if (embedded) {
   document.body.dataset.embedded = 'true';
 }
 const stationLink = document.querySelector('.embedded-open');
-if (homeAssistantPanel) {
-  stationLink.href = homeAssistantPanel;
-  stationLink.hidden = false;
+const kioskButton = $('toggle-kiosk');
+if (insideHomeAssistant) {
+  kioskButton.hidden = false;
+  let kiosk = false;
+  try { kiosk = localStorage.getItem('pantry.haKiosk') === 'true'; } catch { /* Storage may be unavailable. */ }
+  const applyKiosk = () => {
+    window.parent.postMessage({ type: kiosk ? 'home-assistant/subscribe-properties' : 'home-assistant/unsubscribe-properties',
+      ...(kiosk ? { kioskMode: true } : {}) }, location.origin);
+    kioskButton.setAttribute('aria-pressed', kiosk);
+    $('kiosk-label').textContent = kiosk ? 'Exit full screen' : 'Full screen';
+  };
+  kioskButton.addEventListener('click', () => {
+    kiosk = !kiosk;
+    try { localStorage.setItem('pantry.haKiosk', String(kiosk)); } catch { /* Keep the session setting. */ }
+    applyKiosk();
+  });
+  if (kiosk) applyKiosk();
+} else if (homeAssistantPanel) {
+  location.replace(homeAssistantPanel);
 } else if (embedded && !homeAssistantIngress) {
   stationLink.hidden = false;
 }

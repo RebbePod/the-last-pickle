@@ -1,3 +1,9 @@
+# 0.1.34
+
+- Add full-screen mode and session recovery through the Home Assistant sidebar. Let regular Home Assistant users scan and manage shopping items.
+- Make Settings a page with persistent bottom navigation.
+- Use a neutral charcoal palette for the dark theme.
+
 # 0.1.33
 
 - Search and edit the saved barcode catalog, delete one or several entries, or clear the catalog.

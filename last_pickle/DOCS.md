@@ -7,7 +7,9 @@ The Last Pickle runs a grocery scanner inside Home Assistant OS. It supports 64-
 1. Add this source repository in **Settings → Apps → App store → ⋮ → Repositories**.
 2. Install **The Last Pickle** from the new repository, then select **Start** and **Open Web UI**. The local photo model downloads in the background after startup. Barcode and label scanning work while it downloads.
 3. For one Google Keep checklist, install [Google Keep Sync](https://github.com/watkins-matt/home-assistant-google-keep-sync) 1.3.0 or later through HACS. Select the checklist and turn off Auto Sort in the integration settings. Copy its `todo.*` entity ID from **Settings → Devices & services → Google Keep Sync → Entities**. In **The Last Pickle → Settings → Connect → Google Keep**, choose **One checklist with store headings**, enter the entity ID, and select **Connect list**.
-4. Open Home Assistant over HTTPS on your phone and allow camera access. If the companion app or sidebar frame does not offer it, select the app's open-in-new-tab button in your browser.
+4. Open **The Last Pickle** from the Home Assistant sidebar on your phone over HTTPS and allow camera access. Keep the sidebar page URL as the kiosk's start page. Home Assistant handles renewal of the app session.
+
+On Home Assistant versions with app kiosk support, tap **Full screen** in The Last Pickle to hide the Home Assistant chrome. Tap **Exit full screen** to restore it. Use the app's sidebar URL for shortcuts so Home Assistant can create a new session when your phone wakes. Regular Home Assistant users can scan and manage shopping items. Changing sync connections, editing stores, and using developer tools require a Home Assistant administrator.
 
 For a local install, copy the `last_pickle` folder into Home Assistant's `local_apps` folder and refresh the App Store. A local app archive can be built by running `npm run package:ha` inside `last_pickle`.
 
