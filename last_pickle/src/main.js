@@ -4,6 +4,7 @@ import './style.css';
 import { drawFrame, jpegFrame, prepareBarcodeReader, prepareLabelReader, readBarcode, readLabel, spokenName } from './capture.js';
 import { combineScan, firstRecognitionMatch } from './scan-rules.js';
 import { appUrl } from './paths.js';
+import { setupDeveloperCatalog } from './developer-catalog.js';
 import { walmartCartUrl, walmartSearchUrl } from './walmart.js';
 import { version } from '../package.json';
 import { createSteadyFrameDetector, hasSharpDetail, sampleFrame } from './steady-frame.js';
@@ -275,19 +276,22 @@ function storeLogo(name, id) {
   return logo;
 }
 
+function renderStoreTrigger(trigger, id, name = 'Choose store') {
+  const store = state.lists.find(list => list.id === id);
+  const key = JSON.stringify([id, name, store?.logo, store?.logoFile]);
+  if (trigger.dataset.storeKey === key) return;
+  trigger.dataset.storeKey = key;
+  trigger.querySelector('.store-picker-value').textContent = name;
+  trigger.title = name;
+  const glyph = trigger.querySelector('.store-picker-icon');
+  const logo = storeLogo(name, id);
+  if (logo) glyph.replaceChildren(logo);
+  else glyph.innerHTML = icon('store');
+}
+
 function syncStoreTriggers() {
   for (const [control, trigger] of storeTriggers) {
-    const name = control.selectedOptions[0]?.label || 'Choose store';
-    const label = trigger.querySelector('.store-picker-value');
-    const store = state.lists.find(list => list.id === control.value);
-    const key = JSON.stringify([control.value, name, store?.logo, store?.logoFile]);
-    if (trigger.dataset.storeKey === key) continue;
-    trigger.dataset.storeKey = key;
-    label.textContent = name;
-    const glyph = trigger.querySelector('.store-picker-icon');
-    const logo = storeLogo(name, control.value);
-    if (logo) glyph.replaceChildren(logo);
-    else glyph.innerHTML = icon('store');
+    renderStoreTrigger(trigger, control.value, control.selectedOptions[0]?.label);
   }
 }
 
@@ -319,7 +323,7 @@ function renderEntryStores() {
   if (!itemDraft) return;
   const stores = state.lists.filter(list => !list.deleting);
   const choice = stores.find(store => store.id === itemDraft.destination);
-  $('item-store-value').textContent = choice?.name || 'Choose store';
+  renderStoreTrigger($('item-destination'), choice?.id, choice?.name);
   return stores;
 }
 
@@ -651,6 +655,7 @@ function renderLists() {
   }
   renderStoreActions();
   renderScanStores();
+  renderEntryStores();
   destinations.disabled = !selected;
   syncStoreTriggers();
   for (const control of [$('quick-name'), $('quick-add')]) control.disabled = !selected || Boolean(activeList?.deleting);
@@ -806,7 +811,16 @@ function itemRow(item) {
   const label = document.createElement('button');
   label.type = 'button';
   label.className = 'item-name';
-  label.textContent = item.name;
+  const itemName = document.createElement('span');
+  itemName.textContent = item.name;
+  label.append(itemName);
+  if (!item.checked) {
+    const editIcon = document.createElement('span');
+    editIcon.className = 'item-edit-icon';
+    editIcon.setAttribute('aria-hidden', 'true');
+    editIcon.innerHTML = icon('pencil');
+    label.append(editIcon);
+  }
   label.dataset.checked = item.checked;
   label.setAttribute('aria-label', `Edit ${item.name}`);
   label.addEventListener('click', () => openItem({
@@ -1693,25 +1707,60 @@ function renderDeveloper(data) {
     detail.textContent = value;
     return [term, detail];
   }));
-  $('developer-activity').replaceChildren(...data.activity.map(({ at, message }) => {
+  developerActivity = data.activity;
+  renderDeveloperLogs();
+  const jobs = data.queue.map(({ type, attempts, readyAt, failed }) => {
     const entry = document.createElement('li');
-    entry.textContent = `${new Date(at).toLocaleTimeString()} · ${message}`;
+    const operation = type.replaceAll('-', ' ');
+    const timing = failed ? `retry ${new Date(readyAt).toLocaleTimeString()}` : `ready ${new Date(readyAt).toLocaleTimeString()}`;
+    entry.textContent = `${operation} · ${attempts} failed attempts · ${timing}`;
     return entry;
-  }));
-  $('developer-status').textContent = data.activity.length ? '' : 'No recent activity.';
+  });
+  if (!jobs.length) {
+    const entry = document.createElement('li');
+    entry.textContent = 'No pending changes.';
+    jobs.push(entry);
+  }
+  $('developer-queue').replaceChildren(...jobs);
+  $('developer-status').textContent = '';
 }
+
+let developerActivity = [];
+function renderDeveloperLogs() {
+  const errorsOnly = $('developer-log-level').value === 'error';
+  const logs = developerActivity.filter(event => !errorsOnly || event.level === 'error');
+  const entries = logs.map(({ at, message, durationMs, level }) => {
+    const entry = document.createElement('li');
+    const time = document.createElement('time');
+    time.dateTime = at;
+    time.textContent = new Date(at).toLocaleTimeString();
+    const duration = durationMs === undefined ? '' : ` · ${durationMs} ms`;
+    entry.append(time, ` · ${level === 'error' ? 'Error · ' : ''}${message}${duration}`);
+    entry.dataset.level = level;
+    return entry;
+  });
+  if (!entries.length) {
+    const entry = document.createElement('li');
+    entry.textContent = errorsOnly ? 'No errors in recent activity.' : 'No recent activity.';
+    entries.push(entry);
+  }
+  $('developer-activity').replaceChildren(...entries);
+}
+$('developer-log-level').addEventListener('change', renderDeveloperLogs);
 
 async function refreshDeveloper() {
   await submitWith($('developer-refresh'), async () => {
     try {
       $('developer-status').textContent = 'Loading…';
       renderDeveloper(await request('/api/developer'));
+      await developerCatalog.load();
     } catch (error) {
       $('developer-status').textContent = error.message;
     }
   });
 }
 
+const developerCatalog = setupDeveloperCatalog({ request, applyState, refreshDeveloper, submitWith });
 $('developer-refresh').addEventListener('click', refreshDeveloper);
 $('developer-clear').addEventListener('submit', event => {
   event.preventDefault();
@@ -1724,6 +1773,8 @@ $('developer-clear').addEventListener('submit', event => {
       } });
       applyState(data.state);
       renderDeveloper(data.diagnostics);
+      if ($('developer-target').value === 'barcodes') developerCatalog.reset();
+      else await developerCatalog.load();
       form.reset();
       status.textContent = 'Selected data cleared.';
     } catch (error) {
@@ -1784,6 +1835,7 @@ $('settings-dialog').addEventListener('close', () => {
   const developerTab = $('settings-developer-tab');
   if (developerTab.getAttribute('aria-selected') === 'true') selectSettingsTab($('settings-scan-tab'));
   developerTab.hidden = true;
+  developerCatalog.reset();
   $('developer-clear').reset();
   $('developer-clear').closest('details').open = false;
   $('developer-clear-status').textContent = '';

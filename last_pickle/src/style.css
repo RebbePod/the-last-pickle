@@ -394,7 +394,7 @@ dialog > form > .primary-button { width: 100%; margin-top: 13px; }
 .picker-trigger { display: flex; align-items: center; text-align: left; gap: 8px; min-height: 48px; width: 100%; padding: 0 10px; border: 1px solid var(--line); border-radius: 9px; background: var(--canvas); font-size: 14px; }
 .picker-trigger svg { width: 16px; height: 16px; }
 .picker-trigger > span:last-child { margin-inline-start: auto; }
-#item-store-value, #item-detail-value { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#item-detail-value { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .picker-trigger[aria-expanded="true"] { border-color: var(--accent); }
 .entry-picker { display: grid; gap: 4px; margin-top: 8px; padding: 5px; border: 1px solid var(--line); border-radius: 10px; background: var(--canvas); max-height: 185px; overflow: auto; }
 .entry-picker button { min-height: 44px; padding: 7px 10px; border-radius: 7px; text-align: left; overflow-wrap: anywhere; }
@@ -500,3 +500,29 @@ dialog > form > .primary-button { width: 100%; margin-top: 13px; }
   .settings-tabs:has(#settings-developer-tab:not([hidden])) { grid-template-columns: repeat(5, minmax(0, 1fr)); }
   #settings-developer-tab { grid-column: 1 / -1; min-height: 30px; }
 }
+
+#scan-stores button[aria-pressed="true"] { background: rgb(198 245 128 / 12%); border-radius: 8px 8px 0 0; }
+#scan-add-store:hover, #scan-add-store:focus-visible { color: #fff; }
+.item-box { width: 20px; height: 20px; border: 1.5px solid var(--muted); }
+.item-name { display: flex; align-items: center; gap: 7px; }
+.item-name span:first-child { min-width: 0; }
+.item-edit-icon { flex: none; color: var(--muted); }
+.item-edit-icon svg { width: 14px; height: 14px; }
+.item-name:hover .item-edit-icon, .item-name:focus-visible .item-edit-icon { color: var(--accent-deep); }
+#item-destination .store-picker-value { white-space: normal; overflow-wrap: anywhere; padding-block: 6px; }
+#item-destination > span:last-child { flex: none; }
+
+.developer-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-block: 8px; }
+.developer-toolbar label { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; }
+#barcode-catalog-list, #developer-queue { margin: 8px 0; padding: 0; list-style: none; }
+#barcode-catalog-list > li, #developer-queue > li { padding-block: 8px; border-top: 1px solid var(--line); }
+.barcode-entry-heading { display: flex; align-items: center; gap: 10px; }
+.barcode-entry-heading strong { overflow-wrap: anywhere; }
+.barcode-entry-heading code { display: block; color: var(--muted); }
+.barcode-entry-heading input, #barcode-select-page { flex: none; width: 20px; height: 20px; accent-color: var(--accent); }
+.barcode-edit label { display: grid; gap: 4px; margin-bottom: 8px; font-size: 13px; }
+#barcode-search, #developer-log-level { min-height: 42px; width: 100%; }
+#barcode-delete { margin-block: 10px; padding: 10px; border: 1px solid var(--line); border-radius: 8px; }
+#barcode-page-status, #developer-queue { font-size: 13px; }
+#developer-activity time { font-variant-numeric: tabular-nums; color: var(--muted); }
+#developer-activity li[data-level="error"] { font-weight: 700; }

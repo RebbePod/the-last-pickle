@@ -1,3 +1,9 @@
+# 0.1.33
+
+- Search and edit the saved barcode catalog, delete one or several entries, or clear the catalog.
+- Show sync queue details, request timings, and filterable activity logs in Developer tools.
+- Show the selected store's logo in Add item and improve visibility in the camera and shopping list.
+
 # 0.1.32
 
 - Tap the version in Settings to reveal developer diagnostics, recent app activity, and controls to clear the saved barcode catalog or Walmart links.

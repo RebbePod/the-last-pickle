@@ -181,6 +181,21 @@ test('developer diagnostics omit private values and clearing saved data preserve
     for (const value of [name, code, item.id, '98765', accessKey]) {
       assert.ok(!JSON.stringify(diagnostics).includes(value));
     }
+    assert.equal((await call('/api/developer/barcodes?q=private')).entries[0].code, code);
+    await call(`/api/developer/barcodes/${code}`, 'PUT', {
+      name: 'Catalog name', brand: 'Catalog brand', walmartUrl: 'https://www.walmart.com/ip/76543',
+    });
+    const updated = (await call('/api/developer/barcodes?q=catalog+brand')).entries[0];
+    assert.deepEqual(updated, { code, name: 'Catalog name', brand: 'Catalog brand', walmartItemId: '76543' });
+    assert.deepEqual(await call(`/api/products/${code}`), { name: 'Catalog name', brand: 'Catalog brand' });
+
+    const removalCodes = ['098765432109', '000000123456'];
+    for (const scanned of removalCodes) await call(`/api/products/${scanned}`, 'POST');
+    const deleted = await call('/api/developer/barcodes', 'DELETE', {
+      codes: [...removalCodes, removalCodes[0]], confirmation: 'CLEAR',
+    });
+    assert.equal(deleted.removed, 2);
+    assert.equal((await call('/api/developer/barcodes')).total, 1);
     const clear = body => phone('/api/developer/clear', { method: 'POST', body });
     assert.equal((await clear({ target: 'barcodes' })).status, 400);
     const { diagnostics: after, state } = await call('/api/developer/clear', 'POST', { target: 'barcodes', confirmation: 'CLEAR' });

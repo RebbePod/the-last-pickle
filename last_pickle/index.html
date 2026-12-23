@@ -108,7 +108,7 @@
       <div class="entry-options">
         <div id="item-store-field">
           <label class="field-label" for="item-destination">Add to</label>
-          <button type="button" class="picker-trigger" id="item-destination" aria-expanded="false" aria-controls="store-picker-dialog" aria-haspopup="dialog"><span data-icon="store"></span><span id="item-store-value"></span><span data-icon="chevron-down"></span></button>
+          <button type="button" class="picker-trigger" id="item-destination" aria-expanded="false" aria-controls="store-picker-dialog" aria-haspopup="dialog"><span class="store-picker-icon" aria-hidden="true"></span><span class="store-picker-value"></span><span data-icon="chevron-down" aria-hidden="true"></span></button>
         </div>
         <div>
           <label class="field-label" for="item-detail">Quantity or size</label>
@@ -300,11 +300,43 @@
           <dl id="developer-diagnostics"></dl>
           <p id="developer-status" class="field-hint" role="status"></p>
         </section>
-        <section class="settings-section developer-section">
-          <h3>Recent app activity</h3>
-          <p class="field-hint">Activity since the app started. Supervisor logs are in Home Assistant.</p>
+        <details class="settings-section developer-section" id="developer-catalog">
+          <summary>Saved barcodes</summary>
+          <label class="field-label" for="barcode-search">Search by barcode, name, or brand</label>
+          <input id="barcode-search" type="search" maxlength="120" autocomplete="off">
+          <div class="developer-toolbar">
+            <label><input type="checkbox" id="barcode-select-page"> Select page</label>
+            <button id="barcode-remove-selected" class="secondary-button" type="button" disabled>Delete selected</button>
+            <button id="barcode-remove-all" class="secondary-button" type="button">Delete all</button>
+          </div>
+          <form id="barcode-delete" hidden>
+            <p id="barcode-delete-message"></p>
+            <label class="field-label" for="barcode-confirm">Type CLEAR to confirm</label>
+            <input id="barcode-confirm" autocomplete="off" required pattern="CLEAR">
+            <div class="developer-toolbar">
+              <button type="submit" class="secondary-button">Confirm delete</button>
+              <button id="barcode-delete-cancel" type="button" class="text-button">Cancel</button>
+            </div>
+          </form>
+          <p id="barcode-catalog-status" class="field-hint" role="status"></p>
+          <ul id="barcode-catalog-list"></ul>
+          <div class="developer-toolbar">
+            <button id="barcode-page-prev" class="secondary-button" type="button">Previous</button>
+            <span id="barcode-page-status"></span>
+            <button id="barcode-page-next" class="secondary-button" type="button">Next</button>
+          </div>
+        </details>
+        <details class="settings-section developer-section">
+          <summary>Sync queue</summary>
+          <ul id="developer-queue"></ul>
+        </details>
+        <details class="settings-section developer-section">
+          <summary>App logs</summary>
+          <p class="field-hint">Up to 200 recent events from this run. Supervisor logs are in Home Assistant.</p>
+          <label class="field-label" for="developer-log-level">Show</label>
+          <select id="developer-log-level"><option value="all">All events</option><option value="error">Errors only</option></select>
           <ol id="developer-activity"></ol>
-        </section>
+        </details>
         <details class="settings-section developer-section">
           <summary>Clear saved data</summary>
           <p class="field-hint">Clearing the barcode catalog, Walmart links, or app activity leaves shopping lists and connections intact.</p>

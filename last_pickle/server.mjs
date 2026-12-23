@@ -141,9 +141,9 @@ const activityRoutes = new Map([
   ['/api/home-assistant', 'Home Assistant setup'],
   ['/api/gemini', 'Gemini setup'],
 ]);
-function recordActivity(message) {
-  activity.push({ at: new Date().toISOString(), message });
-  if (activity.length > 80) activity.shift();
+function recordActivity(message, { category = 'App', level = 'info', durationMs, status } = {}) {
+  activity.push({ at: new Date().toISOString(), category, level, message, durationMs, status });
+  if (activity.length > 200) activity.shift();
 }
 recordActivity('The Last Pickle started.');
 
@@ -161,6 +161,9 @@ function diagnostics() {
     walmartMatches: Object.keys(walmartMatches || {}).length,
     pending: haQueue.length,
     syncFailures: haQueue.filter(job => job.error).length + Object.keys(haErrors).length,
+    queue: haQueue.slice(0, 50).map(({ type, attempts, readyAt, error }) => ({
+      type, attempts: attempts || 0, readyAt, failed: Boolean(error),
+    })),
     activity: [...activity].reverse(),
   };
 }
@@ -182,6 +185,67 @@ async function clearDeveloperData(request, response) {
     recordActivity(target === 'barcodes' ? 'Saved barcode catalog cleared.' : 'Saved Walmart links cleared.');
   }
   respond(response, 200, { diagnostics: diagnostics(), state: publicState() });
+}
+
+const developerCatalogPageSize = 20;
+function developerCatalog(search, requestedPage) {
+  const query = titleKey(search).slice(0, 120);
+  const matches = Object.entries(store.state.catalog).filter(([code, saved]) => {
+    const name = typeof saved === 'string' ? saved : saved?.name;
+    return titleKey([code, name, saved?.brand].filter(Boolean).join(' ')).includes(query);
+  }).sort(([left], [right]) => left.localeCompare(right));
+  const pages = Math.max(1, Math.ceil(matches.length / developerCatalogPageSize));
+  const page = Math.min(pages, Math.max(1, Math.trunc(Number(requestedPage)) || 1));
+  const start = (page - 1) * developerCatalogPageSize;
+  const entries = matches.slice(start, start + developerCatalogPageSize).map(([code, saved]) => ({
+    code, name: typeof saved === 'string' ? saved : saved?.name || '', brand: saved?.brand || '',
+    walmartItemId: store.state.walmartMatches?.[`barcode:${code}`] || '',
+  }));
+  return { entries, total: matches.length, page, pages };
+}
+
+async function updateDeveloperBarcode(request, response, code) {
+  const body = await readJson(request);
+  if (['name', 'brand', 'walmartUrl'].some(key => typeof body[key] !== 'string')) {
+    throw statusError(400, 'Enter product name, brand, and Walmart link as text.');
+  }
+  const walmartId = body.walmartUrl.trim() ? walmartItemId(body.walmartUrl) : '';
+  if (walmartId === undefined) throw statusError(400, 'Use a Walmart.com product link.');
+  await mutate(next => {
+    if (!Object.hasOwn(next.catalog, code)) throw statusError(404, 'This barcode is no longer saved.');
+    const name = cleanName(body.name, 120);
+    const brand = cleanName(body.brand, 60);
+    next.catalog[code] = { code, ...(name ? { name } : {}), ...(brand ? { brand } : {}) };
+    next.walmartMatches ??= {};
+    const key = `barcode:${code}`;
+    if (walmartId) next.walmartMatches[key] = walmartId;
+    else delete next.walmartMatches[key];
+    return {};
+  });
+  productCache.delete(code);
+  recordActivity('Saved barcode updated.', { category: 'Catalog' });
+  respond(response, 200, { state: publicState() });
+}
+
+async function removeDeveloperBarcodes(request, response) {
+  const { codes, confirmation } = await readJson(request, 1024 * 1024);
+  if (confirmation !== 'CLEAR' || !Array.isArray(codes) || !codes.length
+    || codes.some(code => typeof code !== 'string' || !validCode.test(code))) {
+    throw statusError(400, 'Select barcodes and type CLEAR to confirm.');
+  }
+  const unique = new Set(codes);
+  const { removed } = await mutate(next => {
+    let removed = 0;
+    for (const code of unique) {
+      if (!Object.hasOwn(next.catalog, code)) continue;
+      delete next.catalog[code];
+      removed++;
+    }
+    return { removed, changed: removed > 0 };
+  });
+  for (const code of unique) productCache.delete(code);
+  if (removed) recordActivity(`Removed ${removed} saved barcodes.`, { category: 'Catalog' });
+  respond(response, 200, { removed, state: publicState() });
 }
 
 const syncingLists = new Map();
@@ -364,21 +428,21 @@ async function syncHomeAssistantList(client, listId, entity, job, forceRefresh) 
     });
     if (job) {
       refreshAfterChange.add(listId);
-      recordActivity('Home Assistant write confirmed.');
+      recordActivity('Home Assistant write confirmed.', { category: 'Sync' });
     }
-    if (refreshError) recordActivity('Home Assistant refresh failed.');
+    if (refreshError) recordActivity('Home Assistant refresh failed.', { category: 'Sync', level: 'error' });
     return refreshError;
   } catch (error) {
     await mutate(next => {
       if (!job) {
         const changed = next.haErrors[listId] !== error.message;
         next.haErrors[listId] = error.message;
-        if (changed) recordActivity('Home Assistant list sync failed.');
+        if (changed) recordActivity('Home Assistant list sync failed.', { category: 'Sync', level: 'error' });
         return { changed };
       }
       const pending = next.haQueue.find(entry => entry.id === job.id);
       if (!pending) return { changed: false };
-      recordActivity('Home Assistant write failed. A retry was queued.');
+      recordActivity('Home Assistant write failed. A retry was queued.', { category: 'Sync', level: 'error' });
       pending.attempts = (pending.attempts || 0) + 1;
       pending.error = error.message;
       pending.readyAt = Date.now() + Math.min(300_000, 30_000 * pending.attempts);
@@ -776,10 +840,29 @@ const server = createServer(async (request, response) => {
       }
       const activityRoute = activityRoutes.get(path)
         || (/^\/api\/products\/\d{8,14}$/.test(path) ? 'Barcode lookup' : '');
-      if (activityRoute) response.once('finish', () => {
-        recordActivity(`${activityRoute} · HTTP ${response.statusCode}`);
-      });
+      if (activityRoute) {
+        const started = performance.now();
+        response.once('finish', () => {
+          const status = response.statusCode;
+          recordActivity(`${activityRoute} · HTTP ${status}`, {
+            category: activityRoute, level: status >= 400 ? 'error' : 'info',
+            durationMs: Math.round(performance.now() - started), status,
+          });
+        });
+      }
       if (path === '/api/developer' && request.method === 'GET') return respond(response, 200, diagnostics());
+      if (path === '/api/developer/barcodes' && request.method === 'GET') {
+        return respond(response, 200, developerCatalog(url.searchParams.get('q'), url.searchParams.get('page')));
+      }
+      if (path === '/api/developer/barcodes' && request.method === 'DELETE') {
+        if (!webSetupAllowed) throw statusError(403, 'Enable household access protection to edit saved data.');
+        return await removeDeveloperBarcodes(request, response);
+      }
+      const developerCode = /^\/api\/developer\/barcodes\/(\d{8,14})$/.exec(path)?.[1];
+      if (developerCode && request.method === 'PUT') {
+        if (!webSetupAllowed) throw statusError(403, 'Enable household access protection to edit saved data.');
+        return await updateDeveloperBarcode(request, response, developerCode);
+      }
       if (path === '/api/developer/clear' && request.method === 'POST') {
         if (!webSetupAllowed) throw statusError(403, 'Enable household access protection to clear saved data from Settings.');
         return await clearDeveloperData(request, response);
