@@ -464,3 +464,21 @@ dialog > form > .primary-button { width: 100%; margin-top: 13px; }
   [data-flipped] body[data-page="station"] .toast { top: calc(var(--nav-space) + 103px); bottom: auto; }
   [data-flipped] :is(#item-dialog, #store-picker-dialog) { inset: var(--entry-top, 0px) 0 auto; }
 }
+
+#open-walmart-cart { width: 100%; margin-bottom: 12px; }
+#walmart-cart-link { width: 100%; margin-top: 10px; }
+.walmart-cart-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px 12px;
+  padding-block: 10px;
+  border-bottom: 1px solid var(--line);
+}
+.walmart-cart-row > label { display: flex; align-items: center; gap: 6px; font-size: 13px; }
+.walmart-cart-row input[type="number"] { width: 62px; min-height: 40px; padding: 4px 7px; }
+.walmart-cart-row > .text-button { width: fit-content; padding-inline: 0; }
+.walmart-cart-row > details { grid-column: 1 / -1; font-size: 14px; }
+.walmart-cart-row summary { width: fit-content; cursor: pointer; padding-block: 6px; }
+.walmart-cart-row form { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; margin-block: 4px; }
+.walmart-cart-row form .field-hint { grid-column: 1 / -1; }

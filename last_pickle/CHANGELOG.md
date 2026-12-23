@@ -1,3 +1,8 @@
+# 0.1.30
+
+- Save raw barcodes on the server as soon as they are scanned, even before adding an item.
+- Remember Walmart product links and send all matched, unchecked items to Walmart in one cart link with reviewed quantities.
+
 # 0.1.29
 
 - Send sharp, steady photos to Gemini immediately when no barcode is found, and show recognition results as they arrive.

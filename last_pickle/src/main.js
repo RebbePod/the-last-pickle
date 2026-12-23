@@ -4,6 +4,7 @@ import './style.css';
 import { drawFrame, jpegFrame, prepareBarcodeReader, prepareLabelReader, readBarcode, readLabel, spokenName } from './capture.js';
 import { combineScan, firstRecognitionMatch } from './scan-rules.js';
 import { appUrl } from './paths.js';
+import { walmartCartUrl } from './walmart.js';
 import { version } from '../package.json';
 import { createSteadyFrameDetector, hasSharpDetail, sampleFrame } from './steady-frame.js';
 
@@ -629,6 +630,9 @@ function renderLists() {
   const active = state.items.filter(item => item.listId === selected);
   const pending = active.filter(item => !item.checked);
   const purchased = active.filter(item => item.checked);
+  const cartButton = $('open-walmart-cart');
+  cartButton.hidden = !activeList?.walmart || Boolean(activeList.deleting);
+  cartButton.disabled = pending.length === 0;
   const showPurchased = purchasedExpanded ?? Boolean(state.homeAssistant?.sharedEntity || state.homeAssistant?.bindings?.[selected]);
   const key = JSON.stringify([state.lists, selected, active, showPurchased]);
   if (key === listRenderKey) return;
@@ -670,6 +674,113 @@ function renderLists() {
     (replacement || (purchased.length && !showPurchased ? $('purchased-toggle') : $('quick-name'))).focus({ preventScroll: true });
   }
 }
+
+const walmartQuantities = new Map();
+let walmartListId;
+let walmartReviewKey;
+
+function walmartItems() {
+  if (!state.lists.some(list => list.id === walmartListId && list.walmart && !list.deleting)) return [];
+  return state.items.filter(item => item.listId === walmartListId && !item.checked);
+}
+
+function updateWalmartCart(items) {
+  const matched = items.filter(item => item.walmartItemId);
+  const url = walmartCartUrl(matched.map(item => ({
+    id: item.walmartItemId, quantity: walmartQuantities.get(item.id) || 1,
+  })));
+  const link = $('walmart-cart-link');
+  link.hidden = !url;
+  if (url) link.href = url;
+  else link.removeAttribute('href');
+  const unmatched = items.length - matched.length;
+  $('walmart-cart-status').textContent = unmatched
+    ? `${unmatched} ${unmatched === 1 ? 'item needs' : 'items need'} a Walmart product link.`
+    : items.length ? 'Review availability and quantities in Walmart before checkout.' : 'No items to send.';
+}
+
+function renderWalmartCart() {
+  const items = walmartItems();
+  walmartReviewKey = JSON.stringify(items);
+  $('walmart-cart-items').replaceChildren(...items.map(item => {
+    const row = document.createElement('div');
+    row.className = 'walmart-cart-row';
+    const name = document.createElement('strong');
+    name.textContent = item.name;
+    const quantityLabel = document.createElement('label');
+    quantityLabel.textContent = 'Qty';
+    const quantity = document.createElement('input');
+    quantity.type = 'number';
+    quantity.min = '1';
+    quantity.max = '99';
+    quantity.required = true;
+    quantity.setAttribute('aria-label', `Quantity for ${item.name}`);
+    const count = /^[×x]\s*(\d{1,2})$/i.exec(item.detail || '')?.[1];
+    const initial = walmartQuantities.get(item.id) || Number(count) || 1;
+    walmartQuantities.set(item.id, initial);
+    quantity.value = initial;
+    quantity.addEventListener('change', () => {
+      if (quantity.validity.valid) walmartQuantities.set(item.id, quantity.valueAsNumber);
+      else quantity.value = walmartQuantities.get(item.id);
+      updateWalmartCart(items);
+    });
+    quantityLabel.append(quantity);
+
+    const search = document.createElement('a');
+    search.className = 'text-button';
+    search.textContent = 'Find on Walmart';
+    search.href = `https://www.walmart.com/search?${new URLSearchParams({ q: item.baseName || item.name })}`;
+    search.target = '_blank';
+    search.rel = 'noopener noreferrer';
+
+    const edit = document.createElement('details');
+    const summary = document.createElement('summary');
+    summary.textContent = item.walmartItemId ? 'Edit product link' : 'Link product';
+    const form = document.createElement('form');
+    const input = document.createElement('input');
+    input.type = 'url';
+    input.placeholder = 'Paste Walmart product link';
+    input.setAttribute('aria-label', `Walmart product link for ${item.name}`);
+    input.value = item.walmartItemId ? `https://www.walmart.com/ip/${item.walmartItemId}` : '';
+    const save = document.createElement('button');
+    save.className = 'secondary-button';
+    save.textContent = 'Save';
+    save.type = 'submit';
+    const status = document.createElement('p');
+    status.className = 'field-hint';
+    status.setAttribute('role', 'status');
+    form.append(input, save, status);
+    form.addEventListener('submit', event => {
+      event.preventDefault();
+      void submitWith(save, async () => {
+        try {
+          const { state: updated } = await request('/api/walmart/match', { method: 'PUT', body: { itemId: item.id, url: input.value } });
+          applyState(updated);
+          if ($('walmart-cart-dialog').open) renderWalmartCart();
+        } catch (error) {
+          status.textContent = error.message;
+        }
+      });
+    });
+    edit.append(summary, form);
+    row.append(name, quantityLabel, search, edit);
+    return row;
+  }));
+  updateWalmartCart(items);
+}
+
+$('open-walmart-cart').addEventListener('click', () => {
+  walmartListId = selected;
+  walmartQuantities.clear();
+  renderWalmartCart();
+  $('walmart-cart-dialog').showModal();
+});
+$('walmart-cart-link').addEventListener('click', event => {
+  if (JSON.stringify(walmartItems()) === walmartReviewKey) return;
+  event.preventDefault();
+  renderWalmartCart();
+  if (!$('walmart-cart-link').hidden) $('walmart-cart-status').textContent = 'The list changed. Review it before sending.';
+});
 
 function renderStoreActions() {
   const store = state.lists.find(list => list.id === settingsDestinations.value);
@@ -1199,7 +1310,7 @@ async function scanFrame() {
 
 async function findProduct(code, signal) {
   const deadline = AbortSignal.any([signal, AbortSignal.timeout(2200)]);
-  const local = await request(`/api/products/${code}`, { signal: deadline }).catch(error => {
+  const local = await request(`/api/products/${code}`, { method: 'POST', signal: deadline }).catch(error => {
     if (error.status !== 502) throw error;
     return { lookupInBrowser: true };
   });

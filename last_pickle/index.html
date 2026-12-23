@@ -68,6 +68,7 @@
           <button type="button" id="refresh-lists" class="icon-button" aria-label="Refresh lists" title="Refresh lists" data-icon="refresh-cw" disabled></button>
         </div>
         <div class="list-content">
+          <button id="open-walmart-cart" class="secondary-button" type="button" aria-haspopup="dialog" hidden>Send list to Walmart</button>
           <p class="field-hint" id="list-refresh-status" role="status" hidden></p>
           <p class="field-hint" id="list-sync-error" role="status" hidden></p>
           <div class="items-header"><h3>To buy</h3><span id="item-count">0 items</span></div>
@@ -123,6 +124,15 @@
       </div>
       <p class="field-hint" id="auto-add-status" role="status"></p>
     </form>
+  </dialog>
+
+  <dialog id="walmart-cart-dialog" aria-labelledby="walmart-cart-title">
+    <div class="dialog-inner">
+      <div class="dialog-heading"><h2 id="walmart-cart-title">Send list to Walmart</h2><button type="button" data-close aria-label="Close" data-icon="x"></button></div>
+      <div id="walmart-cart-items"></div>
+      <p id="walmart-cart-status" class="field-hint" role="status"></p>
+      <a id="walmart-cart-link" class="primary-button" target="_blank" rel="noopener noreferrer" hidden>Add to Walmart cart</a>
+    </div>
   </dialog>
 
   <dialog id="store-picker-dialog" aria-labelledby="store-picker-title">

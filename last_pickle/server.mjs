@@ -10,6 +10,7 @@ import { archiveStore, bindingFor, connectSharedChecklist, deletingStore, initia
 import { createStore, migrateSecrets, writeSecret } from './server/storage.mjs';
 import { readJson, readPhoto, respond, statusError } from './server/http.mjs';
 import { findStoreLogo, readStoreLogo } from './server/store-logos.mjs';
+import { walmartItemId } from './src/walmart.js';
 import { createPhotoRecognizer } from './server/photo-recognition.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
@@ -75,14 +76,22 @@ const matches = (first, second) => timingSafeEqual(
 );
 const cleanName = (value, limit) => typeof value === 'string' ? value.trim().replace(/\s+/gu, ' ').slice(0, limit) : '';
 const itemDisplayName = (name, detail) => detail ? `${name.slice(0, 119 - detail.length).trimEnd()} ${detail}` : name;
+const isWalmartStore = list => ['walmart', 'walmart supercenter'].includes(titleKey(list?.name));
+const walmartMatchKey = item => item.code ? `barcode:${item.code}`
+  : JSON.stringify([item.listId, titleKey(item.name)]);
+
 const publicState = () => ({
   revision: store.state.revision, lists: store.state.lists.map(({ id, name, keepHeading, logo, logoFile }) => ({
     id, name, logo,
+    ...(isWalmartStore({ name }) ? { walmart: true } : {}),
     logoFile: logoFile?.name === name ? logoFile.file : undefined,
     ...(store.state.sharedEntity && keepHeading?.entity === store.state.sharedEntity ? { canDeleteFromKeep: true } : {}),
     ...(deletingStore(store.state, id) ? { deleting: true } : {}),
   })),
-  items: visibleItems(store.state), demo,
+  items: visibleItems(store.state).map(item => {
+    const match = store.state.walmartMatches?.[walmartMatchKey(item)];
+    return match ? { ...item, walmartItemId: match } : item;
+  }), demo,
   preferences: preferences.state,
   gemini: environmentGeminiKey ? 'managed' : websiteGeminiKey ? 'connected' : 'off',
   webSetup: webSetupAllowed,
@@ -103,10 +112,9 @@ const publicState = () => ({
 });
 const productCache = new Map();
 async function lookup(code) {
-  if (store.state.catalog[code]) {
-    const item = store.state.catalog[code];
-    return typeof item === 'string' ? { name: item } : item;
-  }
+  const saved = store.state.catalog[code];
+  if (typeof saved === 'string') return { name: saved };
+  if (saved?.name) return { name: saved.name, ...(saved.brand ? { brand: saved.brand } : {}) };
   if (demo && code === '3017620422003') return { name: 'Nutella' };
   if (demo) return { lookupInBrowser: true };
   if (productCache.has(code)) return productCache.get(code);
@@ -541,6 +549,22 @@ const dataWrite = async (request, response, path) => {
       return {};
     }
 
+    if (path === '/api/walmart/match' && request.method === 'PUT') {
+      const item = visibleItems(next).find(entry => entry.id === body.itemId && !entry.checked);
+      const list = item && next.lists.find(entry => entry.id === item.listId);
+      if (!isWalmartStore(list) || deletingStore(next, list.id)) {
+        throw statusError(404, 'This item is no longer on the Walmart shopping list.');
+      }
+      if (typeof body.url !== 'string') throw statusError(400, 'Enter a Walmart product link.');
+      const id = body.url.trim() ? walmartItemId(body.url) : null;
+      if (id === undefined) throw statusError(400, 'Use a Walmart.com product link.');
+      const key = walmartMatchKey(item);
+      next.walmartMatches ??= {};
+      if (id) next.walmartMatches[key] = id;
+      else delete next.walmartMatches[key];
+      return {};
+    }
+
     if (path === '/api/items' && request.method === 'POST') {
       const detail = cleanName(body.detail, 40);
       const baseName = cleanName(body.name, 120);
@@ -563,7 +587,7 @@ const dataWrite = async (request, response, path) => {
       else next.items.unshift(item);
       if (code) {
         const brand = cleanName(body.brand, 60);
-        next.catalog[code] = brand ? { name: baseName, brand } : baseName;
+        next.catalog[code] = { code, name: baseName, ...(brand ? { brand } : {}) };
       }
       return { item, duplicate: false };
     }
@@ -703,7 +727,14 @@ const server = createServer(async (request, response) => {
         return respond(response, 200, await recognizePhoto(await readPhoto(request), key));
       }
       const barcode = /^\/api\/products\/(\d{8,14})$/.exec(path)?.[1];
-      if (barcode && request.method === 'GET') {
+      if (barcode && ['GET', 'POST'].includes(request.method)) {
+        if (request.method === 'POST' && !store.state.catalog[barcode]) {
+          await mutate(next => {
+            if (next.catalog[barcode]) return { changed: false };
+            next.catalog[barcode] = { code: barcode };
+            return {};
+          });
+        }
         try {
           return respond(response, 200, await lookup(barcode));
         } catch {

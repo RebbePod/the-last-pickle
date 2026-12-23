@@ -14,6 +14,7 @@ export function initializeShoppingState(saved, demo) {
     catalog: {},
   };
   const state = saved ?? initialState;
+  state.catalog ??= {};
   state.haBindings ??= {};
   state.haSnapshots ??= {};
   state.haErrors ??= {};

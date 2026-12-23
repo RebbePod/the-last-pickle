@@ -1,17 +1,17 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
 const accessKey = 'test-household-access-key';
 
-async function startHousehold(file) {
+async function startHousehold(file, { demo = false } = {}) {
   const processEnv = {
     ...process.env, HOST: '127.0.0.1', PORT: '0', PANTRY_DATA_FILE: file, PANTRY_ACCESS_KEY: accessKey,
   };
-  const server = spawn(process.execPath, ['server.mjs'], { env: processEnv });
+  const server = spawn(process.execPath, ['server.mjs', ...(demo ? ['--demo'] : [])], { env: processEnv });
   let base;
   try {
     const line = await Promise.race([
@@ -113,6 +113,41 @@ test('shared lists deduplicate simultaneous scans and remember barcode names aft
     })).json();
     assert.equal(edited.item.name, 'Soy milk 500 ml');
     assert.equal(edited.item.checked, true);
+  } finally {
+    await household?.stop();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test('a barcode scan saves the raw code even when no item is added', async () => {
+  await mkdir('data', { recursive: true });
+  const directory = await mkdtemp(join('data', 'test-barcode-'));
+  const file = join(directory, 'household.json');
+  const code = '012345678905';
+  const url = `/api/products/${code}`;
+  let household;
+  try {
+    household = await startHousehold(file, { demo: true });
+    assert.equal((await fetch(household.base + url, { method: 'POST' })).status, 401);
+    let phone = await household.signIn();
+    const scans = await Promise.all([phone(url, { method: 'POST' }), phone(url, { method: 'POST' })]);
+    for (const response of scans) {
+      assert.equal(response.status, 200);
+      assert.deepEqual(await response.json(), { lookupInBrowser: true });
+    }
+    await household.stop();
+    household = undefined;
+    const saved = JSON.parse(await readFile(file, 'utf8'));
+    assert.deepEqual(saved.catalog, { [code]: { code } });
+    assert.ok(saved.items.every(item => item.code !== code));
+
+    household = await startHousehold(file, { demo: true });
+    phone = await household.signIn();
+    const response = await phone('/api/items', { method: 'POST', body: {
+      code, name: 'Unsweetened oat milk', listId: 'groceries', source: 'barcode',
+    } });
+    assert.equal((await response.json()).item.code, code);
+    assert.deepEqual(await (await phone(url)).json(), { name: 'Unsweetened oat milk' });
   } finally {
     await household?.stop();
     await rm(directory, { recursive: true, force: true });
