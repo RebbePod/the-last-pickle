@@ -90,7 +90,8 @@ const publicState = () => ({
   })),
   items: visibleItems(store.state).map(item => {
     const match = store.state.walmartMatches?.[walmartMatchKey(item)];
-    return match ? { ...item, walmartItemId: match } : item;
+    const brand = item.brand || store.state.catalog[item.code]?.brand;
+    return { ...item, ...(match ? { walmartItemId: match } : {}), ...(brand ? { brand } : {}) };
   }), demo,
   preferences: preferences.state,
   gemini: environmentGeminiKey ? 'managed' : websiteGeminiKey ? 'connected' : 'off',
@@ -576,19 +577,18 @@ const dataWrite = async (request, response, path) => {
       const duplicate = visibleItems(next).find(item => item.listId === list.id && !item.checked
         && (item.name.toLowerCase() === name.toLowerCase() || (code && !detail && !item.detail && item.code === code)));
       if (duplicate) return { item: duplicate, duplicate: true, changed: false };
+      const brand = cleanName(body.brand, 60) || (code ? next.catalog[code]?.brand : '');
       const item = {
         id: randomUUID(), listId: list.id, name, checked: false,
         source: validSources.has(body.source) ? body.source : 'manual',
         ...(code ? { code } : {}),
+        ...(brand ? { brand } : {}),
         ...(detail ? { baseName, detail } : {}),
       };
       const entity = bindingFor(next, list.id);
       if (entity) next.haQueue.push({ id: item.id, type: 'add', listId: list.id, entity, name, item, readyAt: Date.now() + undoWindow });
       else next.items.unshift(item);
-      if (code) {
-        const brand = cleanName(body.brand, 60);
-        next.catalog[code] = { code, name: baseName, ...(brand ? { brand } : {}) };
-      }
+      if (code) next.catalog[code] = { code, name: baseName, ...(brand ? { brand } : {}) };
       return { item, duplicate: false };
     }
 

@@ -1,3 +1,16 @@
+import { brandWords } from './scan-rules.js';
+
+export function walmartSearchUrl({ baseName, name, brand }) {
+  const product = baseName || name;
+  const primaryBrand = brand?.split(',')[0].trim() || '';
+  const key = brandWords(primaryBrand);
+  const hasBrand = key && ` ${brandWords(product)} `.includes(` ${key} `);
+  const query = key && !hasBrand ? `${primaryBrand} ${product}` : product;
+  const url = new URL('https://www.walmart.com/search');
+  url.searchParams.set('q', query);
+  return url.href;
+}
+
 export function walmartItemId(value) {
   const url = URL.parse(value.trim());
   if (url?.protocol !== 'https:' || !['www.walmart.com', 'walmart.com'].includes(url.host)

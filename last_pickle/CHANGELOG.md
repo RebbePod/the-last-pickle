@@ -1,3 +1,7 @@
+# 0.1.31
+
+- Search Walmart by brand and product name, and remember detected brands across syncs and restarts.
+
 # 0.1.30
 
 - Save raw barcodes on the server as soon as they are scanned, even before adding an item.

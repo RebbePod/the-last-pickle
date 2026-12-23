@@ -1,4 +1,4 @@
-function brandWords(value) {
+export function brandWords(value) {
   return String(value || '').toLowerCase().normalize('NFKD').replace(/\p{M}/gu, '')
     .replace(/['’]/g, '').replace(/&/g, ' and ').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 }

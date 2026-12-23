@@ -68,7 +68,7 @@ test('shared lists deduplicate simultaneous scans and remember barcode names aft
     const secondDevice = await (await shoppingPhone('/api/state')).json();
     assert.deepEqual(secondDevice.preferences.values, { autoAddSeconds: 2.5, voice: true, awake: false });
     assert.equal((await updatePreferences({ values: { autoAddSeconds: 0 } })).status, 200);
-    const body = { name: 'Oat milk', source: 'barcode', listId: 'groceries', code: '012345678905' };
+    const body = { name: 'Oat milk', brand: 'Oatly', source: 'barcode', listId: 'groceries', code: '012345678905' };
     const additions = await Promise.all([pantryPhone, shoppingPhone].map(async device => {
       const response = await device('/api/items', { method: 'POST', body });
       assert.equal(response.status, 200);
@@ -98,8 +98,9 @@ test('shared lists deduplicate simultaneous scans and remember barcode names aft
     assert.equal(persisted.items.length, 2);
     assert.equal(persisted.lists.find(list => list.id === item.listId).name, 'Weekly groceries');
     assert.equal(persisted.items.find(entry => entry.id === item.id).checked, true);
+    assert.equal(persisted.items.find(entry => entry.id === item.id).brand, 'Oatly');
     const remembered = await (await afterRestart(`/api/products/${body.code}`)).json();
-    assert.deepEqual(remembered, { name: 'Oat milk' });
+    assert.deepEqual(remembered, { name: 'Oat milk', brand: 'Oatly' });
 
     const detailed = await (await afterRestart('/api/items', { method: 'POST', body: { ...body, listId: 'costco', detail: '  ×2  ' } })).json();
     assert.equal(detailed.item.name, 'Oat milk ×2');
@@ -107,7 +108,7 @@ test('shared lists deduplicate simultaneous scans and remember barcode names aft
     const again = await (await afterRestart('/api/items', { method: 'POST', body: { ...body, listId: 'costco', detail: '×2' } })).json();
     assert.equal(again.duplicate, true);
     const lookup = await (await afterRestart(`/api/products/${body.code}`)).json();
-    assert.deepEqual(lookup, { name: 'Oat milk' });
+    assert.deepEqual(lookup, { name: 'Oat milk', brand: 'Oatly' });
     const edited = await (await afterRestart(`/api/items/${item.id}`, {
       method: 'PATCH', body: { name: 'Soy milk', detail: '500 ml' },
     })).json();

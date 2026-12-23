@@ -4,7 +4,7 @@ import './style.css';
 import { drawFrame, jpegFrame, prepareBarcodeReader, prepareLabelReader, readBarcode, readLabel, spokenName } from './capture.js';
 import { combineScan, firstRecognitionMatch } from './scan-rules.js';
 import { appUrl } from './paths.js';
-import { walmartCartUrl } from './walmart.js';
+import { walmartCartUrl, walmartSearchUrl } from './walmart.js';
 import { version } from '../package.json';
 import { createSteadyFrameDetector, hasSharpDetail, sampleFrame } from './steady-frame.js';
 
@@ -729,7 +729,7 @@ function renderWalmartCart() {
     const search = document.createElement('a');
     search.className = 'text-button';
     search.textContent = 'Find on Walmart';
-    search.href = `https://www.walmart.com/search?${new URLSearchParams({ q: item.baseName || item.name })}`;
+    search.href = walmartSearchUrl(item);
     search.target = '_blank';
     search.rel = 'noopener noreferrer';
 
