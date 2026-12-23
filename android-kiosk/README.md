@@ -15,11 +15,13 @@ Install the APK on the phone, open **The Last Pickle Kiosk**, enter your home UR
 
 ## Settings and diagnostics
 
-Hold **Volume Down** or use Android **Back** to open the menu. **Browser** contains pages, load timeout, pull to refresh, and site permissions. Turn on **Pull to refresh** and save settings to reload by pulling down from the top of a web page. **Display** contains orientation and keep-awake settings. **Device** contains the menu PIN, Home mode, app pinning, and managed kiosk settings.
+Hold **Volume Down** or use Android **Back** to open the menu. **Browser** contains pages, load timeout, pull to refresh, and site permissions. Turn on **Pull to refresh** and save settings to reload by pulling down from the top of a web page. **Display** contains orientation, keep-awake settings, and status bar visibility. **Always hide** hides the Android clock and status icons in both the web page and browser controls. **Hide while browsing** keeps them visible in browser controls. **Device** contains the menu PIN, Home mode, app pinning, and managed kiosk settings.
 
 **Developer** contains a local event log with refresh, copy, and clear controls. Turn on **Detailed logging** for page-load milestones and media permission decisions. The last 100 events stay on the device and exclude URLs, page content, and PINs. **About** shows the app build, Android version, and WebView version.
 
 ## Keep the kiosk on The Last Pickle
+
+The configured Home Assistant panel opens full screen automatically. While it is open, the kiosk hides the Android status bar, the Home Assistant sidebar and header, and the panel's outer frame padding.
 
 Set the home URL to The Last Pickle’s HTTPS sidebar page, such as `https://home.example.com/abc123_last_pickle`, then set a PIN for the kiosk menu. The Last Pickle Kiosk keeps browsing on that panel and allows Home Assistant’s sign-in on the same hostname. Use a regular Home Assistant account. For phone-wide confinement, combine this with managed kiosk mode below.
 

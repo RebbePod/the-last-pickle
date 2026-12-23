@@ -81,6 +81,7 @@ public final class BrowserActivity extends Activity {
     private ValueCallback<Uri[]> fileCallback;
     private View fullscreenView;
     private WebChromeClient.CustomViewCallback fullscreenCallback;
+    private boolean picklePanelVisible;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -101,7 +102,11 @@ public final class BrowserActivity extends Activity {
         root.setBackgroundColor(ControlsView.BACKGROUND);
         root.setOnApplyWindowInsetsListener((view, insets) -> {
             int types = WindowInsets.Type.ime();
-            if (controls != null) types |= WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout();
+            if (controls != null) {
+                types |= WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout();
+            } else if (showStatusBar()) {
+                types |= WindowInsets.Type.statusBars();
+            }
             Insets padding = insets.getInsets(types);
             view.setPadding(padding.left, padding.top, padding.right, padding.bottom);
             return new WindowInsets.Builder(insets).setInsets(types, Insets.NONE).build();
@@ -175,7 +180,7 @@ public final class BrowserActivity extends Activity {
 
             @Override
             public void doUpdateVisitedHistory(WebView view, String url, boolean isReload) {
-                returnToPickle(view, url);
+                if (!returnToPickle(view, url)) updatePickleLayout(view, url);
             }
 
             @Override
@@ -184,6 +189,7 @@ public final class BrowserActivity extends Activity {
                     finishLoad();
                     diagnostics.trace("Page load finished");
                 }
+                updatePickleLayout(view, url);
                 CookieManager.getInstance().flush();
             }
 
@@ -287,22 +293,93 @@ public final class BrowserActivity extends Activity {
         root.addView(errorPanel, new FrameLayout.LayoutParams(-1, -1));
     }
 
+    private Uri picklePanelHome() {
+        Uri home = Uri.parse(settings.home());
+        String path = home.getPath();
+        return "https".equalsIgnoreCase(home.getScheme()) && home.getHost() != null
+                && home.getUserInfo() == null && path != null
+                && path.matches("/(?:app/)?(?:[a-z0-9]+_)?last_pickle/?") ? home : null;
+    }
+
+    private static boolean sameHttpsOrigin(Uri home, Uri target) {
+        return "https".equalsIgnoreCase(target.getScheme()) && home.getHost().equalsIgnoreCase(target.getHost())
+                && httpsPort(home) == httpsPort(target) && target.getUserInfo() == null;
+    }
+
+    private void updatePickleLayout(WebView view, String address) {
+        Uri home = picklePanelHome();
+        Uri current = address == null ? null : Uri.parse(address);
+        boolean sameOrigin = home != null && current != null && sameHttpsOrigin(home, current);
+        boolean onPickle = sameOrigin && samePanelPath(home, current);
+        if (picklePanelVisible != onPickle) {
+            picklePanelVisible = onPickle;
+            updateSystemBars();
+        }
+        if (!sameOrigin) return;
+        view.evaluateJavascript("""
+                (() => {
+                  const home = new URL(PICKLE_HOME_URL);
+                  if (location.origin !== home.origin) return;
+                  const panel = path => path.replace(/\\/$/, '');
+                  const root = () => document.querySelector('home-assistant')?.shadowRoot
+                    ?.querySelector('home-assistant-main')?.shadowRoot;
+                  const appRoot = main => main?.querySelector('partial-panel-resolver')
+                    ?.querySelector('ha-panel-app')?.shadowRoot;
+                  const sidebarStyle = 'last-pickle-kiosk-sidebar';
+                  const appStyle = 'last-pickle-kiosk-fullscreen';
+                  const onPickle = () => panel(location.pathname) === panel(home.pathname);
+                  function addStyle(target, id, css) {
+                    if (target.getElementById(id)) return;
+                    const style = document.createElement('style');
+                    style.id = id;
+                    style.textContent = css;
+                    target.append(style);
+                  }
+                  function applyLayout(attempts) {
+                    if (!onPickle() || location.origin !== home.origin) return;
+                    const main = root();
+                    if (main) {
+                      addStyle(main, sidebarStyle, `
+                        :host { --ha-sidebar-width: 0px !important; --ha-top-app-bar-width: 100% !important; }
+                        ha-sidebar { display: none !important; }
+                      `);
+                    }
+                    const app = appRoot(main);
+                    if (app) {
+                      addStyle(app, appStyle, `
+                        .header { display: none !important; }
+                        iframe, .header + iframe { height: 100% !important; padding: 0 !important; }
+                      `);
+                    } else if (attempts > 0) {
+                      setTimeout(() => applyLayout(attempts - 1), 250);
+                    }
+                  }
+                  if (onPickle()) {
+                    applyLayout(40);
+                  } else {
+                    const main = root();
+                    main?.getElementById(sidebarStyle)?.remove();
+                    appRoot(main)?.getElementById(appStyle)?.remove();
+                  }
+                })();
+                """.replace("PICKLE_HOME_URL", org.json.JSONObject.quote(home.toString())), null);
+    }
+
     private boolean allowsPickleNavigation(Uri target, boolean mainFrame) {
         if (!kiosk.requiresPin()) return true;
-        Uri home = Uri.parse(settings.home());
-        String homePath = home.getPath();
-        if (!"https".equalsIgnoreCase(home.getScheme()) || home.getHost() == null
-                || homePath == null || !homePath.matches("/(?:app/)?(?:[a-z0-9]+_)?last_pickle/?")) {
-            return true;
-        }
-
-        if (!"https".equalsIgnoreCase(target.getScheme()) || !home.getHost().equalsIgnoreCase(target.getHost())
-                || httpsPort(home) != httpsPort(target) || target.getUserInfo() != null) return false;
+        Uri home = picklePanelHome();
+        if (home == null) return true;
+        if (!sameHttpsOrigin(home, target)) return false;
         String path = target.getPath();
         if (path == null) return false;
         if (!mainFrame) return path.startsWith("/api/hassio_ingress/");
-        return path.equals(homePath) || (path + "/").equals(homePath) || path.equals(homePath + "/")
-                || path.equals("/auth/authorize") || path.equals("/auth/authorize/");
+        return samePanelPath(home, target) || path.equals("/auth/authorize") || path.equals("/auth/authorize/");
+    }
+
+    private static boolean samePanelPath(Uri home, Uri target) {
+        String homePath = home.getPath();
+        String path = target.getPath();
+        return path != null && (path.equals(homePath) || (path + "/").equals(homePath) || path.equals(homePath + "/"));
     }
 
     private static int httpsPort(Uri address) {
@@ -459,10 +536,22 @@ public final class BrowserActivity extends Activity {
             int lightBars = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
                     | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
             controller.setSystemBarsAppearance(controls == null ? 0 : lightBars, lightBars);
-            if (controls == null) controller.hide(WindowInsets.Type.systemBars());
-            else controller.show(WindowInsets.Type.systemBars());
+            boolean browsing = controls == null;
+            int statusBars = WindowInsets.Type.statusBars();
+            int otherBars = WindowInsets.Type.systemBars() & ~statusBars;
+            if (browsing) controller.hide(otherBars);
+            else controller.show(otherBars);
+
+            if (showStatusBar()) controller.show(statusBars);
+            else controller.hide(statusBars);
         }
         root.requestApplyInsets();
+    }
+
+    private boolean showStatusBar() {
+        int mode = settings.statusBarMode();
+        if (controls != null) return mode != BrowserSettings.STATUS_BAR_ALWAYS_HIDE;
+        return !picklePanelVisible && mode == BrowserSettings.STATUS_BAR_ALWAYS_SHOW;
     }
 
     void hideKeyboard() {
@@ -701,7 +790,10 @@ public final class BrowserActivity extends Activity {
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
-        if (hasFocus && kiosk != null) kiosk.startIfEnabled();
+        if (hasFocus && root != null) {
+            kiosk.startIfEnabled();
+            updateSystemBars();
+        }
     }
 
     @Override

@@ -57,6 +57,12 @@ final class ControlsView extends LinearLayout {
     private Spinner load;
     private Switch pullToRefresh;
     private Spinner orientation;
+    private Spinner statusBar;
+    private static final int[] STATUS_BAR_MODES = {
+            BrowserSettings.STATUS_BAR_HIDE_WHILE_BROWSING,
+            BrowserSettings.STATUS_BAR_ALWAYS_HIDE,
+            BrowserSettings.STATUS_BAR_ALWAYS_SHOW
+    };
     private Spinner screen;
     private TextView pageStatus;
     private TextView logText;
@@ -199,6 +205,9 @@ final class ControlsView extends LinearLayout {
         LinearLayout display = card(panels[DISPLAY], "Screen");
         orientation = options(display, "Orientation",
                 new String[]{"Upright", "Upside down", "Follow device"}, settings.orientation());
+        statusBar = options(display, "Status bar",
+                new String[]{"Hide while browsing", "Always hide", "Always show"},
+                indexOf(STATUS_BAR_MODES, settings.statusBarMode()));
         screen = options(display, "Keep screen on",
                 new String[]{"Use Android timeout", "1 minute", "2 minutes", "5 minutes",
                         "15 minutes", "30 minutes", "While browsing"},
@@ -385,7 +394,8 @@ final class ControlsView extends LinearLayout {
         }
         browser.saveSettings(new BrowserSettings(homeUrl, savedPages,
                 orientation.getSelectedItemPosition(), LOAD_SECONDS[load.getSelectedItemPosition()],
-                SCREEN_SECONDS[screen.getSelectedItemPosition()], pullToRefresh.isChecked()));
+                SCREEN_SECONDS[screen.getSelectedItemPosition()], pullToRefresh.isChecked(),
+                STATUS_BAR_MODES[statusBar.getSelectedItemPosition()]));
     }
 
     private EditText field(LinearLayout section, String title, String hint, String value, boolean multiline) {

@@ -7,7 +7,11 @@ import java.util.LinkedHashSet;
 import java.util.Locale;
 
 record BrowserSettings(String home, String pages, int orientation, int loadTimeout, int screenTimeout,
-                       boolean pullToRefresh) {
+                       boolean pullToRefresh, int statusBarMode) {
+    static final int STATUS_BAR_HIDE_WHILE_BROWSING = 0;
+    static final int STATUS_BAR_ALWAYS_HIDE = 1;
+    static final int STATUS_BAR_ALWAYS_SHOW = 2;
+
     private static SharedPreferences prefs(Context context) {
         return context.getSharedPreferences("browser_settings", Context.MODE_PRIVATE);
     }
@@ -20,7 +24,8 @@ record BrowserSettings(String home, String pages, int orientation, int loadTimeo
                 prefs.getInt("orientation", 0),
                 prefs.getInt("load_timeout", 30),
                 prefs.getInt("screen_timeout", 0),
-                prefs.getBoolean("pull_to_refresh", false)
+                prefs.getBoolean("pull_to_refresh", false),
+                prefs.getInt("status_bar_mode", STATUS_BAR_HIDE_WHILE_BROWSING)
         );
     }
 
@@ -32,6 +37,7 @@ record BrowserSettings(String home, String pages, int orientation, int loadTimeo
                 .putInt("load_timeout", loadTimeout)
                 .putInt("screen_timeout", screenTimeout)
                 .putBoolean("pull_to_refresh", pullToRefresh)
+                .putInt("status_bar_mode", statusBarMode)
                 .apply();
     }
 
