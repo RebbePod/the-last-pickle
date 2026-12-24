@@ -17,7 +17,11 @@
   --capture-active-line: #84968b;
   --button-ink: white;
   --toast-color: #174832;
-  --nav-space: calc(62px + env(safe-area-inset-bottom));
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+  --nav-space: calc(62px + var(--safe-bottom));
   --frame: #c6f580;
   --camera-action-ink: #15251c;
   --camera-action-hover: #dcffa6;
@@ -27,6 +31,12 @@
   --camera-store-active: rgb(198 245 128 / 12%);
   --radius: 16px;
   --display: "Bricolage Grotesque Variable", "Inter Variable", sans-serif;
+}
+:root[data-home-assistant-panel] {
+  --safe-top: 0px;
+  --safe-right: 0px;
+  --safe-bottom: 0px;
+  --safe-left: 0px;
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
@@ -65,7 +75,7 @@ a { color: inherit; text-decoration: none; }
 svg { display: block; width: 20px; height: 20px; stroke-width: 1.85; flex: none; }
 h1, h2, h3, p { margin: 0; }
 
-.top-nav { position: fixed; inset: auto 0 0; z-index: 4; display: flex; justify-content: center; gap: 4px; padding: 0 max(8px, env(safe-area-inset-right)) env(safe-area-inset-bottom) max(8px, env(safe-area-inset-left)); border-top: 1px solid var(--line); background: var(--paper); }
+.top-nav { position: fixed; inset: auto 0 0; z-index: 4; display: flex; justify-content: center; gap: 4px; padding: 0 max(8px, var(--safe-right)) var(--safe-bottom) max(8px, var(--safe-left)); border-top: 1px solid var(--line); background: var(--paper); }
 .top-nav :is(a, button) { position: relative; display: flex; flex: 0 1 160px; min-height: 61px; align-items: center; justify-content: center; gap: 7px; color: var(--muted); padding: 0 7px; font-size: 14px; font-weight: 690; }
 .top-nav :is(a, button):hover, .top-nav a[aria-current="page"] { color: var(--accent); }
 .top-nav a[aria-current="page"]::after { content: ""; position: absolute; height: 2px; bottom: 6px; inset-inline: 25%; border-radius: 2px; background: currentColor; }
@@ -152,7 +162,7 @@ h1, h2, h3, p { margin: 0; }
 #scan-add-store:hover { background: rgb(255 255 255 / 14%); color: #fff; }
 .preview-controls {
   position: absolute;
-  inset: auto max(8px, env(safe-area-inset-right)) max(88px, 22%) auto;
+  inset: auto max(8px, var(--safe-right)) max(88px, 22%) auto;
   display: flex;
   flex-direction: column;
   border-radius: 24px;
@@ -303,7 +313,7 @@ body[data-page="settings"] :is(.workspace, .page-footer) { display: none; }
   position: sticky;
   top: 0;
   z-index: 1;
-  padding: max(16px, env(safe-area-inset-top)) 16px 12px;
+  padding: max(16px, var(--safe-top)) 16px 12px;
   background: var(--paper);
   border-bottom: 1px solid var(--line);
 }
@@ -325,7 +335,7 @@ body[data-page="settings"] :is(.workspace, .page-footer) { display: none; }
 .settings-tabs button:hover { background: var(--canvas); }
 .settings-tabs button[aria-selected="true"] { background: var(--wash); color: var(--accent-deep); }
 .settings-tabs button:focus-visible { outline-offset: -2px; }
-.settings-panel { padding: 14px 16px max(18px, env(safe-area-inset-bottom)); }
+.settings-panel { padding: 14px 16px max(18px, var(--safe-bottom)); }
 .settings-section { min-width: 0; border: 1px solid var(--line); border-radius: 12px; background: var(--paper); padding: 0 14px; }
 .settings-section + .settings-section { margin-top: 10px; }
 .settings-section h3 { margin: 12px 0 3px; font: 750 17px/1.2 var(--display); }
@@ -386,13 +396,13 @@ body[data-page="settings"] :is(.workspace, .page-footer) { display: none; }
   .item-source { display: none; }
   body[data-page="station"] { background: var(--scanner); overflow: hidden; }
   body[data-page="station"] .layout, body[data-embedded="true"][data-page="station"] .layout { max-width: none; margin: 0; padding: 0; }
-  body[data-page="station"] .station-status { position: fixed; z-index: 2; inset: calc(env(safe-area-inset-top) + 91px) 0 auto; margin-inline: auto; }
+  body[data-page="station"] .station-status { position: fixed; z-index: 2; inset: calc(var(--safe-top) + 91px) 0 auto; margin-inline: auto; }
   body[data-page="station"] #list-panel, body[data-page="station"] .page-footer { display: none; }
   #station-panel { border: 0; border-radius: 0; }
   .scanner { height: 100dvh; min-height: 0; aspect-ratio: auto; }
-  .scanner-top { inset: calc(13px + env(safe-area-inset-top)) max(8px, env(safe-area-inset-right)) auto max(8px, env(safe-area-inset-left)); }
+  .scanner-top { inset: calc(13px + var(--safe-top)) max(8px, var(--safe-right)) auto max(8px, var(--safe-left)); }
   .scan-target { inset-block-start: 45%; width: min(76%, 440px, calc(100% - 112px)); height: min(32%, 280px); }
-  .scanner-bottom { inset: auto max(12px, env(safe-area-inset-right)) calc(var(--nav-space) + 8px) max(12px, env(safe-area-inset-left)); }
+  .scanner-bottom { inset: auto max(12px, var(--safe-right)) calc(var(--nav-space) + 8px) max(12px, var(--safe-left)); }
   .preview-controls { bottom: max(calc(var(--nav-space) + 92px), 22%); }
 
   .toast { inset: auto 12px calc(var(--nav-space) + 10px); width: auto; max-width: none; z-index: 6; }
@@ -400,11 +410,11 @@ body[data-page="settings"] :is(.workspace, .page-footer) { display: none; }
   .toast button { min-height: 44px; min-width: 44px; }
   .dialog-heading button { width: 44px; height: 44px; }
   #item-dialog { position: fixed; inset: auto 0 var(--keyboard-offset, 0px); width: 100%; max-width: none; max-height: min(92dvh, var(--entry-height, 92dvh)); margin: 0; border-radius: 16px 16px 0 0; border-bottom: 0; }
-  #item-form { padding-bottom: max(18px, env(safe-area-inset-bottom)); }
+  #item-form { padding-bottom: max(18px, var(--safe-bottom)); }
 }
 
 @media (orientation: landscape) and (max-height: 500px) and (pointer: coarse) {
-  .scanner-bottom { inset-inline: auto max(16px, env(safe-area-inset-right)); width: min(340px, calc(100% - 32px)); }
+  .scanner-bottom { inset-inline: auto max(16px, var(--safe-right)); width: min(340px, calc(100% - 32px)); }
   .scanner-bottom p { margin-bottom: 5px; }
   .scan-target { left: 42%; height: 35%; width: 46%; }
 }
@@ -444,7 +454,7 @@ body[data-page="settings"] :is(.workspace, .page-footer) { display: none; }
 
 @media (max-width: 700px) {
   #store-picker-dialog { position: fixed; inset: auto 0 0; width: 100%; max-width: none; max-height: 85dvh; margin: 0; border-radius: 16px 16px 0 0; }
-  #store-picker-dialog .dialog-inner { padding-bottom: max(20px, env(safe-area-inset-bottom)); }
+  #store-picker-dialog .dialog-inner { padding-bottom: max(20px, var(--safe-bottom)); }
 }
 .entry-options select { padding-inline: 9px; }
 .item-detail { appearance: auto; }
@@ -466,20 +476,20 @@ body[data-page="settings"] :is(.workspace, .page-footer) { display: none; }
 #store-logo-upload { padding-block: 8px; }
 #list-submit { margin-top: 12px; }
 
-:root[data-flipped] { --nav-space: calc(62px + env(safe-area-inset-top)); }
+:root[data-flipped] { --nav-space: calc(62px + var(--safe-top)); }
 [data-flipped] :is(.layout, .top-nav, .toast, dialog) { rotate: 180deg; }
 [data-flipped] .layout { position: fixed; inset: 0; overflow: auto; }
 [data-flipped] .top-nav {
   inset: 0 0 auto;
-  padding: 0 max(8px, env(safe-area-inset-left)) env(safe-area-inset-top) max(8px, env(safe-area-inset-right));
+  padding: 0 max(8px, var(--safe-left)) var(--safe-top) max(8px, var(--safe-right));
 }
 [data-flipped] .toast { inset: calc(var(--nav-space) + 10px) auto auto 22px; }
 
 @media (max-width: 700px), (orientation: landscape) and (max-height: 500px) and (pointer: coarse) {
   [data-flipped] .scanner-top {
-    inset: calc(13px + env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left)) auto max(8px, env(safe-area-inset-right));
+    inset: calc(13px + var(--safe-bottom)) max(8px, var(--safe-left)) auto max(8px, var(--safe-right));
   }
-  [data-flipped] body[data-page="station"] .station-status { top: calc(env(safe-area-inset-bottom) + 91px); }
+  [data-flipped] body[data-page="station"] .station-status { top: calc(var(--safe-bottom) + 91px); }
   [data-flipped] .toast { inset: calc(var(--nav-space) + 10px) 12px auto; }
   [data-flipped] body[data-page="station"] .toast { top: calc(var(--nav-space) + 103px); bottom: auto; }
   [data-flipped] :is(#item-dialog, #store-picker-dialog) { inset: var(--entry-top, 0px) 0 auto; }

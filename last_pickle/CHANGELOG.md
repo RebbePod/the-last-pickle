@@ -1,3 +1,7 @@
+# 0.1.36
+
+- Fill the Home Assistant kiosk panel to the screen edges, including the area around the camera cutout.
+
 # 0.1.35
 
 - Open full screen automatically from the Home Assistant sidebar.

@@ -61,6 +61,14 @@ function findHomeAssistantPanel() {
 }
 const homeAssistantPanel = findHomeAssistantPanel();
 
+function requestHomeAssistantKiosk() {
+  window.parent.postMessage({
+    type: 'home-assistant/subscribe-properties',
+    kioskMode: true,
+    handleSafeArea: true,
+  }, location.origin);
+}
+
 const preferenceDefaults = {
   ding: true, speak: false, voice: false, awake: true, flashlight: false,
   autoCamera: true, theme: 'system', barcodeOnly: false, autoAddSeconds: 5,
@@ -2160,7 +2168,9 @@ if (embedded) {
 }
 const stationLink = document.querySelector('.embedded-open');
 if (insideHomeAssistant) {
-  window.parent.postMessage({ type: 'home-assistant/subscribe-properties', kioskMode: true }, location.origin);
+  document.documentElement.dataset.homeAssistantPanel = '';
+  requestHomeAssistantKiosk();
+  window.addEventListener('pageshow', requestHomeAssistantKiosk);
 } else if (homeAssistantPanel) {
   location.replace(homeAssistantPanel);
 } else if (embedded && !homeAssistantIngress) {
