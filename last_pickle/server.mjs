@@ -5,8 +5,8 @@ import { readFile, rm, stat } from 'node:fs/promises';
 import { dirname, extname, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkGeminiKey, normalizeGeminiKey } from './gemini.mjs';
-import { createHomeAssistant, deleteSharedHeading, isTodoEntity, renameSharedHeading, sendToHomeAssistant, sendToSharedChecklist, sharedStoreItems, titleKey, undoWindow } from './home-assistant.mjs';
-import { archiveStore, bindingFor, connectSharedChecklist, deletingStore, initializeShoppingState, queueMissingHeadings, replaceSnapshot, sharedSync, snapshotsFor, visibleItems } from './server/shopping-state.mjs';
+import { createHomeAssistant, deleteSharedHeading, isTodoEntity, keepMovePosition, renameSharedHeading, sendToHomeAssistant, sendToSharedChecklist, sharedStoreItems, titleKey, undoWindow } from './home-assistant.mjs';
+import { archiveStore, bindingFor, connectSharedChecklist, deletingStore, initializeShoppingState, moveItemInList, queueMissingHeadings, replaceSnapshot, sharedSync, snapshotsFor, visibleItems } from './server/shopping-state.mjs';
 import { createStore, migrateSecrets, writeSecret } from './server/storage.mjs';
 import { readJson, readPhoto, respond, statusError } from './server/http.mjs';
 import { findStoreLogo, readStoreLogo } from './server/store-logos.mjs';
@@ -282,14 +282,21 @@ function startListSync(listId, entity, job, forceRefresh = false) {
 function nextSyncJob(listId, manualJobs) {
   const earlierNames = new Set();
   const earlierItems = new Set();
+  const earlierMoves = new Set();
   return store.state.haQueue.find(entry => {
     if (listId !== sharedSync && entry.listId !== listId) return false;
+    const ready = manualJobs ? manualJobs.has(entry.id) : entry.readyAt <= Date.now();
+    if (entry.type === 'move') {
+      const blocked = earlierMoves.has(entry.listId) || earlierItems.has(entry.itemId) || earlierItems.has(entry.afterId);
+      earlierMoves.add(entry.listId);
+      return !blocked && ready;
+    }
     const key = JSON.stringify([entry.listId, cleanName(entry.name, 120).toLowerCase()]);
     const itemId = entry.itemId || entry.id;
     const blocked = earlierNames.has(key) || earlierItems.has(itemId);
     earlierNames.add(key);
     earlierItems.add(itemId);
-    return !blocked && (manualJobs ? manualJobs.has(entry.id) : entry.readyAt <= Date.now());
+    return !blocked && ready;
   });
 }
 
@@ -367,6 +374,27 @@ async function syncHomeAssistantList(client, listId, entity, job, forceRefresh) 
       snapshot = await deleteSharedHeading(client, entity, job.heading);
     } else if (job?.type === 'rename-store') {
       snapshot = await renameSharedHeading(client, entity, job.heading, job.name);
+    } else if (job?.type === 'move') {
+      const saved = snapshotsFor(store.state)[job.listId] || [];
+      const uid = saved.find(item => item.id === job.itemId)?.uid;
+      const after = job.afterId === null ? null : saved.find(item => item.id === job.afterId)?.uid;
+      let checklist = await client.sharedItems(entity);
+      const placement = current => {
+        const items = shared ? sharedStoreItems(current, store.state.lists)[job.listId] || [] : current.items;
+        if (after === undefined || !items.some(item => item.uid === uid && (item.status === 'completed') === job.checked)
+          || (after && !items.some(item => item.uid === after))) return 'stale';
+        return keepMovePosition(current, uid, after);
+      };
+      const position = placement(checklist);
+      if (position === 'move') {
+        if (!checklist.canIndent) throw new Error('Turn off Auto Sort in Google Keep Sync to rearrange items.');
+        await client.moveKeepItem(entity, uid, after);
+        checklist = await client.sharedItems(entity);
+        if (placement(checklist) !== 'placed') throw new Error('Google Keep has not confirmed the new order yet.');
+      } else if (position === 'stale') {
+        refreshError = 'The Keep list changed or the items are under different headings. The latest order was restored.';
+      }
+      snapshot = shared ? checklist : checklist.items;
     } else if (job?.type === 'add' || job?.type === 'create-store') {
       const recordBaseline = baseline => mutate(next => {
         const pending = next.haQueue.find(entry => entry.id === job.id);
@@ -715,9 +743,28 @@ const dataWrite = async (request, response, path) => {
 
     const match = /^\/api\/items\/([a-z0-9-]+)$/.exec(path);
     if (match && (request.method === 'PATCH' || request.method === 'DELETE')) {
-      const item = visibleItems(next).find(entry => entry.id === match[1]);
+      const items = visibleItems(next);
+      const item = items.find(entry => entry.id === match[1]);
       if (!item) throw statusError(404, 'This item is no longer on the list.');
       if (deletingStore(next, item.listId)) throw statusError(409, 'This store is being deleted.');
+      if (request.method === 'PATCH' && Object.hasOwn(body, 'afterId')) {
+        const { afterId } = body;
+        const after = items.find(entry => entry.id === afterId);
+        if (afterId !== null && (!after || after.id === item.id || after.listId !== item.listId || after.checked !== item.checked)) {
+          throw statusError(409, 'Choose a different item in the same section.');
+        }
+        if (!moveItemInList(items, item.id, afterId)) return { changed: false };
+        const local = next.items.some(entry => entry.id === item.id);
+        if (after && local !== next.items.some(entry => entry.id === after.id)) {
+          throw statusError(409, 'Local items and Google Keep items have separate order.');
+        }
+        if (local) return { changed: moveItemInList(next.items, item.id, afterId) };
+        next.haQueue.push({
+          id: randomUUID(), type: 'move', itemId: item.id, afterId, listId: item.listId,
+          entity: bindingFor(next, item.listId), checked: item.checked, readyAt: Date.now(),
+        });
+        return { queued: true };
+      }
       if (request.method === 'PATCH' && Object.hasOwn(body, 'name')) {
         const baseName = cleanName(body.name, 120);
         if (!baseName) throw statusError(400, 'Enter an item name.');

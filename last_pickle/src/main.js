@@ -9,7 +9,7 @@ import { walmartCartUrl, walmartSearchUrl } from './walmart.js';
 import { version } from '../package.json';
 import { createSteadyFrameDetector, hasSharpDetail, sampleFrame } from './steady-frame.js';
 
-const icons = import.meta.glob('/node_modules/lucide-static/icons/{barcode,camera,check,chevron-down,external-link,flashlight,image,keyboard,list-checks,mic,palette,pencil,plus,refresh-cw,scan-line,scan-text,settings-2,shopping-basket,sparkles,store,trash-2,volume-2,volume-x,x}.svg', {
+const icons = import.meta.glob('/node_modules/lucide-static/icons/{barcode,camera,check,chevron-down,external-link,flashlight,grip-vertical,image,keyboard,list-checks,mic,palette,pencil,plus,refresh-cw,scan-line,scan-text,settings-2,shopping-basket,sparkles,store,trash-2,volume-2,volume-x,x}.svg', {
   eager: true, query: '?raw', import: 'default',
 });
 const icon = name => icons[`/node_modules/lucide-static/icons/${name}.svg`] || '';
@@ -101,9 +101,6 @@ function readSettings() {
   }
 }
 
-let flipped = false;
-try { flipped = localStorage.getItem('pantry.flipDisplay') === 'true'; } catch { /* Storage unavailable. */ }
-
 let selected = settings.destination || 'groceries';
 let state = { revision: -1, lists: [], items: [] };
 let connection = 'connecting';
@@ -126,6 +123,9 @@ let cameraSleeping = false;
 let cameraRequest = 0;
 let starting = false;
 let autoCameraAttempted = false;
+let useFrontCamera = false;
+try { useFrontCamera = localStorage.getItem('pantry.frontCamera') === 'true'; }
+catch { /* Storage may be unavailable. */ }
 let flashlightTrack;
 let flashlightOn = false;
 let changingFlashlight = false;
@@ -409,7 +409,7 @@ function revealScanStore(button, animate = true) {
   const strip = scanStoreStrip;
   const store = button.getBoundingClientRect();
   const row = strip.getBoundingClientRect();
-  const delta = (store.left + store.width / 2 - row.left - row.width / 2) * (flipped ? -1 : 1);
+  const delta = store.left + store.width / 2 - row.left - row.width / 2;
   if (Math.abs(delta) <= 1) return;
   const smooth = animate && !matchMedia('(prefers-reduced-motion: reduce)').matches;
   strip.scrollTo({ left: strip.scrollLeft + delta, behavior: smooth ? 'smooth' : 'instant' });
@@ -682,6 +682,7 @@ function renderLists() {
   const key = JSON.stringify([state.lists, selected, active, showPurchased]);
   if (key === listRenderKey) return;
   listRenderKey = key;
+  endItemDrag();
   const lastFocus = document.activeElement?.dataset?.focusItem;
   const optionsKey = JSON.stringify([selected, state.lists.map(({ id, name }) => [id, name])]);
   if (optionsKey !== destinationOptionsKey) {
@@ -702,7 +703,7 @@ function renderLists() {
   for (const control of [$('quick-name'), $('quick-add')]) control.disabled = !selected || Boolean(activeList?.deleting);
   quickDetails.setDisabled(!selected || Boolean(activeList?.deleting));
   $('item-count').textContent = `${pending.length} ${pending.length === 1 ? 'item' : 'items'}`;
-  $('items').replaceChildren(...pending.map(itemRow));
+  $('items').replaceChildren(...pending.map(item => itemRow(item, pending.length > 1 && !activeList?.deleting)));
   if (pending.length === 0) {
     const message = document.createElement('p');
     message.className = 'empty-list';
@@ -713,7 +714,7 @@ function renderLists() {
   $('purchased-section').hidden = purchased.length === 0;
   $('purchased-toggle').setAttribute('aria-expanded', showPurchased);
   $('purchased').hidden = !showPurchased;
-  $('purchased').replaceChildren(...purchased.map(itemRow));
+  $('purchased').replaceChildren(...purchased.map(item => itemRow(item, purchased.length > 1 && !activeList?.deleting)));
   if (lastFocus) {
     const replacement = Array.from($('list-panel').querySelectorAll('[data-focus-item]'))
       .find(element => element.dataset.focusItem === lastFocus && !element.closest('[hidden]'));
@@ -835,9 +836,100 @@ function renderStoreActions() {
   $('remove-list').disabled = Boolean(store?.deleting);
 }
 
-function itemRow(item) {
+let itemDrag;
+
+function endItemDrag() {
+  if (!itemDrag) return;
+  cancelAnimationFrame(itemDrag.frame);
+  itemDrag.row.classList.remove('dragging-item');
+  itemDrag.marker?.removeAttribute('data-insert');
+  itemDrag = undefined;
+}
+
+function trackItemDrag() {
+  const drag = itemDrag;
+  if (!drag) return;
+  const edge = 64;
+  const distance = Math.max(0, edge - drag.y) - Math.max(0, drag.y - (window.innerHeight - edge));
+  if (distance) window.scrollBy(0, -Math.sign(distance) * Math.min(16, Math.abs(distance)));
+  markItemDrop(drag);
+  drag.frame = requestAnimationFrame(trackItemDrag);
+}
+
+function markItemDrop(drag) {
+  const rows = Array.from(drag.row.parentElement.children).filter(row => row !== drag.row);
+  const next = rows.findIndex(row => {
+    const { top, height } = row.getBoundingClientRect();
+    return drag.y < top + height / 2;
+  });
+  const index = next < 0 ? rows.length : next;
+  drag.marker?.removeAttribute('data-insert');
+  drag.marker = rows[Math.min(index, rows.length - 1)];
+  drag.marker.dataset.insert = next < 0 ? 'after' : 'before';
+  drag.afterId = rows[index - 1]?.dataset.itemId ?? null;
+}
+
+async function moveListItem(id, afterId) {
+  try {
+    applyState((await request(`/api/items/${id}`, { method: 'PATCH', body: { afterId } })).state);
+  } catch (error) {
+    showToast(error.message, { error: true });
+  }
+}
+
+function createItemDragHandle(row, item) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'item-grip';
+  button.title = 'Drag to reorder, or use the Up and Down arrow keys';
+  button.setAttribute('aria-label', `Reorder ${item.name}`);
+  button.setAttribute('aria-keyshortcuts', 'ArrowUp ArrowDown');
+  button.dataset.focusItem = `move-${item.id}`;
+  button.innerHTML = icon('grip-vertical');
+  button.addEventListener('pointerdown', event => {
+    if (!event.isPrimary || event.button !== 0) return;
+    endItemDrag();
+    button.setPointerCapture(event.pointerId);
+    itemDrag = { row, pointer: event.pointerId, start: event.clientY, y: event.clientY };
+  });
+  button.addEventListener('pointermove', event => {
+    if (itemDrag?.pointer !== event.pointerId) return;
+    itemDrag.y = event.clientY;
+    if (itemDrag.frame !== undefined || Math.abs(itemDrag.y - itemDrag.start) < 5) return;
+    row.classList.add('dragging-item');
+    trackItemDrag();
+  });
+  button.addEventListener('pointerup', event => {
+    if (itemDrag?.pointer !== event.pointerId) return;
+    if (itemDrag.frame !== undefined) {
+      itemDrag.y = event.clientY;
+      markItemDrop(itemDrag);
+    }
+    const { afterId } = itemDrag;
+    endItemDrag();
+    if (afterId !== undefined && afterId !== (row.previousElementSibling?.dataset.itemId ?? null)) {
+      void moveListItem(item.id, afterId);
+    }
+  });
+  for (const event of ['pointercancel', 'lostpointercapture']) {
+    button.addEventListener(event, e => {
+      if (itemDrag?.pointer === e.pointerId) endItemDrag();
+    });
+  }
+  button.addEventListener('keydown', event => {
+    if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+    event.preventDefault();
+    const up = event.key === 'ArrowUp';
+    const neighbor = up ? row.previousElementSibling : row.nextElementSibling;
+    if (neighbor) void moveListItem(item.id, (up ? neighbor.previousElementSibling : neighbor)?.dataset.itemId ?? null);
+  });
+  return button;
+}
+
+function itemRow(item, canMove) {
   const row = document.createElement('div');
   row.className = 'list-item';
+  row.dataset.itemId = item.id;
   const toggle = document.createElement('button');
   toggle.type = 'button';
   toggle.className = 'item-toggle';
@@ -887,6 +979,7 @@ function itemRow(item) {
   button.title = 'Remove from list';
   button.innerHTML = icon('x');
   button.addEventListener('click', () => removeItem(item.id, `Removed ${item.name}.`, item.checked ? null : item));
+  if (canMove) row.append(createItemDragHandle(row, item));
   row.append(button);
 
   return row;
@@ -956,7 +1049,7 @@ scanSwipeArea.addEventListener('pointerdown', event => {
 });
 scanSwipeArea.addEventListener('pointerup', event => {
   if (scanSwipe?.id !== event.pointerId) return;
-  const x = (event.clientX - scanSwipe.x) * (flipped ? -1 : 1);
+  const x = event.clientX - scanSwipe.x;
   const y = event.clientY - scanSwipe.y;
   scanSwipe = undefined;
   if (cameraSleeping && connection === 'online' && Math.hypot(x, y) < 12) {
@@ -1200,13 +1293,18 @@ async function startCamera() {
     return;
   }
   const requestId = ++cameraRequest;
+  const front = useFrontCamera;
   starting = true;
   updateScanner();
   void prepareBarcodeReader().catch(() => {});
   try {
     const media = await navigator.mediaDevices.getUserMedia({
       audio: false,
-      video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } },
+      video: {
+        facingMode: front ? { exact: 'user' } : { ideal: 'environment' },
+        width: { ideal: 1280 },
+        height: { ideal: 720 },
+      },
     });
     if (requestId !== cameraRequest) {
       media.getTracks().forEach(track => track.stop());
@@ -1239,9 +1337,13 @@ async function startCamera() {
   } catch (error) {
     if (requestId !== cameraRequest) return;
     stopCamera();
-    hint(error.name === 'NotAllowedError'
-      ? 'Allow camera access in your browser or type an item.'
-      : 'Camera unavailable. You can still type an item.');
+    if (front && ['NotFoundError', 'OverconstrainedError'].includes(error.name)) {
+      hint('Front camera unavailable. Switch cameras in Scan settings.');
+    } else {
+      hint(error.name === 'NotAllowedError'
+        ? 'Allow camera access in your browser or type an item.'
+        : 'Camera unavailable. You can still type an item.');
+    }
   } finally {
     if (requestId === cameraRequest) {
       starting = false;
@@ -1333,7 +1435,7 @@ async function scanFrame() {
     }
     try {
       if (!active() || manualScan) return;
-      drawFrame(video, scanTarget, canvas, 1080, flipped);
+      drawFrame(video, scanTarget, canvas, 1080);
     } finally {
       if (restoreFocus) void setFocusMode(restoreFocus, 'continuous');
     }
@@ -1912,6 +2014,13 @@ function setConfirmationChime(enabled) {
 
 $('ding-feedback').checked = settings.ding;
 $('ding-feedback').addEventListener('change', event => setConfirmationChime(event.currentTarget.checked));
+const frontCameraControl = $('front-camera');
+frontCameraControl.checked = useFrontCamera;
+frontCameraControl.addEventListener('change', () => {
+  useFrontCamera = frontCameraControl.checked;
+  try { localStorage.setItem('pantry.frontCamera', String(useFrontCamera)); }
+  catch { /* Keep the choice for this session. */ }
+});
 const preferenceControls = {
   'voice-input': 'voice', 'spoken-feedback': 'speak', 'keep-awake': 'awake',
   'flashlight-default': 'flashlight', 'camera-auto': 'autoCamera', 'auto-barcode-only': 'barcodeOnly',
@@ -1933,21 +2042,6 @@ for (const [id, preference] of Object.entries(preferenceControls)) {
   });
 }
 const themeControl = $('app-theme');
-const flipControl = $('flip-display');
-
-function applyDisplayOrientation() {
-  flipControl.checked = flipped;
-  document.documentElement.toggleAttribute('data-flipped', flipped);
-  steadyFrame.reset();
-  revealScanStore(scanStoreStrip.querySelector('[aria-pressed="true"]'), false);
-}
-
-flipControl.addEventListener('change', () => {
-  flipped = flipControl.checked;
-  try { localStorage.setItem('pantry.flipDisplay', String(flipped)); } catch { /* Keep the session setting. */ }
-  applyDisplayOrientation();
-});
-applyDisplayOrientation();
 $('app-version').textContent = `Version ${version}`;
 const delayControl = $('auto-add-delay');
 delayControl.value = String(settings.autoAddSeconds);

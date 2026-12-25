@@ -4,6 +4,8 @@ export const undoWindow = 15_000;
 const moveTodoItemFeature = 8;
 
 export const titleKey = value => typeof value === 'string' ? value.trim().replace(/\s+/gu, ' ').toLowerCase() : '';
+const sharedMemberships = children => new Map(Object.entries(children).flatMap(([parent, uids]) =>
+  uids.map(uid => [uid, parent])));
 
 export function createHomeAssistant({ address, token, send = fetch }) {
   if (!address || !token) return null;
@@ -86,6 +88,9 @@ export function createHomeAssistant({ address, token, send = fetch }) {
     async indent(entity, uid, parent) {
       await request('api/services/google_keep_sync/indent_item', { entity_id: entity, item: uid, under: parent });
     },
+    async moveKeepItem(entity, uid, after) {
+      await request('api/services/google_keep_sync/move_item', { entity_id: entity, item: uid, ...(after ? { after } : {}) });
+    },
     async refresh(entity) {
       await request('api/services/homeassistant/update_entity', { entity_id: entity });
     },
@@ -117,8 +122,7 @@ export async function sendToHomeAssistant(job, client, recordBaseline, stillQueu
 export function sharedStoreItems({ items, children }, lists) {
   const stores = new Map(lists.map(list => [titleKey(list.name), list.id]));
   const parents = new Map(items.map(item => [item.uid, titleKey(item.summary)]));
-  const memberships = new Map(Object.entries(children).flatMap(([parent, uids]) =>
-    uids.map(uid => [uid, parent])));
+  const memberships = sharedMemberships(children);
   const fallback = lists.find(list => list.id === 'groceries')?.id || lists[0].id;
   const byStore = Object.fromEntries(lists.map(list => [list.id, []]));
   for (const item of items) {
@@ -129,6 +133,16 @@ export function sharedStoreItems({ items, children }, lists) {
     byStore[stores.get(store) || fallback].push(item);
   }
   return byStore;
+}
+
+export function keepMovePosition({ items, children }, uid, after) {
+  const current = items.find(item => item.uid === uid);
+  if (!current) return 'stale';
+  const parents = sharedMemberships(children);
+  const siblings = items.filter(item => item.status === current.status && parents.get(item.uid) === parents.get(uid));
+  if (after && !siblings.some(item => item.uid === after)) return 'stale';
+  const previous = siblings[siblings.findIndex(item => item.uid === uid) - 1];
+  return (previous?.uid ?? null) === after ? 'placed' : 'move';
 }
 
 export async function sendToSharedChecklist(job, client, storeName, recordBaseline, stillQueued, knownHeading) {

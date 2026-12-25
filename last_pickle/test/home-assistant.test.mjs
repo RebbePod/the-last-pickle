@@ -284,6 +284,14 @@ test('shared checklist restores discovered stores, syncs both ways, and retains 
         return response.end('{}');
       }
       children[body.under].push(body.item);
+    } else if (request.url.endsWith('/move_item')) {
+      const siblings = children.heading;
+      assert.ok(siblings.includes(body.item));
+      if (body.after) assert.ok(siblings.includes(body.after));
+      siblings.splice(siblings.indexOf(body.item), 1);
+      siblings.splice(body.after ? siblings.indexOf(body.after) + 1 : 0, 0, body.item);
+      const [moved] = items.splice(items.findIndex(item => item.uid === body.item), 1);
+      items.splice(items.findIndex(item => item.uid === (body.after || 'heading')) + 1, 0, moved);
     } else if (request.url.endsWith('/update_item')) {
       const item = items.find(item => item.uid === body.item);
       if (body.status) item.status = body.status;
@@ -398,6 +406,18 @@ test('shared checklist restores discovered stores, syncs both ways, and retains 
     assert.equal(items.find(item => item.uid === eggsUid).summary, 'Fresh eggs ×2');
     assert.equal(items.find(item => item.uid === eggsUid).status, 'completed');
     assert.equal(renamed.items.find(item => item.id === added.item.id).detail, '×2');
+
+    const costcoOrder = state => state.items.filter(item => item.listId === costco).map(item => item.name);
+    const moved = await api('/api/items/' + added.item.id, 'PATCH', { afterId: null });
+    assert.deepEqual(costcoOrder(moved.state), ['Fresh eggs ×2', 'Milk']);
+    const movedInKeep = await api('/api/lists/refresh', 'POST', {});
+    assert.equal(movedInKeep.homeAssistant.pending, 0);
+    assert.deepEqual(children.heading, [eggsUid, 'costco-milk']);
+    assert.deepEqual(costcoOrder(movedInKeep), ['Fresh eggs ×2', 'Milk']);
+    const milk = movedInKeep.items.find(item => item.listId === costco && item.name === 'Milk');
+    await api('/api/items/' + added.item.id, 'PATCH', { afterId: milk.id });
+    const restoredOrder = await api('/api/lists/refresh', 'POST', {});
+    assert.deepEqual(costcoOrder(restoredOrder), ['Milk', 'Fresh eggs ×2']);
 
     const hiddenRequest = await fetch(app.base + '/api/lists', {
       method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ listId: costco }),

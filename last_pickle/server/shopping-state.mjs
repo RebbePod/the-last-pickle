@@ -45,6 +45,23 @@ export function archiveStore(data, list) {
   data.archivedLists.push(list);
 }
 
+export function moveItemInList(items, itemId, afterId) {
+  const index = items.findIndex(item => item.id === itemId);
+  if (index < 0 || afterId === itemId) return false;
+  const current = items[index];
+  const sameSection = item => item.listId === current.listId && item.checked === current.checked;
+  const siblings = items.filter(sameSection);
+  const previous = siblings[siblings.indexOf(current) - 1];
+  if ((previous?.id ?? null) === afterId) return false;
+  const target = afterId === null ? items.findIndex(sameSection)
+    : items.findIndex(item => sameSection(item) && item.id === afterId);
+  if (target < 0) return false;
+  const destination = target + Number(afterId !== null);
+  items.splice(index, 1);
+  items.splice(destination - Number(index < destination), 0, current);
+  return true;
+}
+
 export function visibleItems(data) {
   const active = new Set(data.lists.map(list => list.id));
   const items = new Map(data.items.filter(item => item.localOnly || (data.sharedEntity
@@ -57,9 +74,15 @@ export function visibleItems(data) {
     if (job.type === 'add') items.set(job.item.id, job.item);
     else if (job.type === 'remove') items.delete(job.itemId);
     else if (job.type === 'rename' && items.has(job.itemId)) items.set(job.itemId, { ...items.get(job.itemId), ...job.edits });
-    else if (items.has(job.itemId)) items.set(job.itemId, { ...items.get(job.itemId), checked: job.checked });
+    else if (job.type === 'check' && items.has(job.itemId)) {
+      items.set(job.itemId, { ...items.get(job.itemId), checked: job.checked });
+    }
   }
-  return [...items.values()].filter(item => active.has(item.listId));
+  const visible = [...items.values()].filter(item => active.has(item.listId));
+  for (const job of data.haQueue) {
+    if (job.type === 'move') moveItemInList(visible, job.itemId, job.afterId);
+  }
+  return visible;
 }
 
 function formatSnapshot(remoteItems, previous, listId, identity, addedUid, addedItem) {

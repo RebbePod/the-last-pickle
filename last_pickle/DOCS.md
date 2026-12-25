@@ -27,6 +27,8 @@ Change `keep_sync_interval_minutes` under **Settings → Apps → The Last Pickl
 
 Opening the app refreshes every connected checklist and discovers store sections from the latest Keep data. Select **Refresh lists** beside the store picker to repeat the check and retry queued changes. The app reports any changes still waiting and also refreshes after sending a change to Home Assistant. New items remain queued until their Undo window ends. A separate Keep checklist must be selected in Google Keep Sync and connected in The Last Pickle to appear in the app.
 
+Drag an item's grip up or down to reorder it within **To buy** or **Picked up**. You can also focus the grip and press Up or Down. Reordering connected lists requires Google Keep Sync 1.3.0 or later with Auto Sort off. Items keep their existing Google Keep heading.
+
 For a synced store, the trash button offers **Delete from Keep**. Confirming this removes its heading and indented items from the shared checklist. The app keeps the other sections and ungrouped items. A store without a synced heading can be removed locally and brought back by adding its name again.
 
 Removing a heading in Keep removes that store from the picker on the next refresh. If it had unsent items, add the store again by name to recover those items locally.

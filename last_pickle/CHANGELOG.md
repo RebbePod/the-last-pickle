@@ -1,3 +1,9 @@
+# 0.1.37
+
+- Choose the front-facing camera in Scan settings. The choice is saved on each device.
+- Drag shopping items to reorder them and sync the new order to Google Keep when Auto Sort is off.
+- Remove the add-on's upside-down display setting.
+
 # 0.1.36
 
 - Fill the Home Assistant kiosk panel to the screen edges, including the area around the camera cutout.
